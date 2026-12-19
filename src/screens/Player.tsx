@@ -10,6 +10,7 @@ import { totalSec } from '../logic/generator';
 import { beep, canVibrate, keepAwake, releaseAwake, safeStorage, speak, unlockAudio, vibrate } from '../device';
 import { Icon } from '../components/ui';
 import { TrackOval } from '../components/TrackOval';
+import { renderTrack } from '../audio/renderTrack';
 import type { Session, Settings, Step } from '../types';
 
 export interface RunDraft {
@@ -42,6 +43,12 @@ export function Player() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [phase, setPhase] = useState<Phase>('pronto');
   const [useGps, setUseGps] = useState(false);
+  // allenamento audio: traccia unica con voce e bip, suona anche a schermo spento
+  const [audioMode, setAudioMode] = useState(false);
+  const [audioProgress, setAudioProgress] = useState<number | null>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const audioEl = useRef<HTMLAudioElement | null>(null);
+  const audioUrl = useRef<string | null>(null);
   const [gpsStatus, setGpsStatus] = useState<'off' | 'cerco' | 'ok' | 'errore'>('off');
   const [awake, setAwake] = useState<boolean | null>(null);
   const [, force] = useState(0);
@@ -63,11 +70,50 @@ export function Player() {
   const total = totalSec(steps);
 
   const elapsedNow = useCallback((): number => {
+    if (audioEl.current && audioMode) return audioEl.current.currentTime;
     const c = clock.current;
     if (!c) return 0;
     const now = c.pauseStart ?? Date.now();
     return (now - c.startedAt - c.pausedTotal) / 1000 + c.offset;
-  }, []);
+  }, [audioMode]);
+
+  // prepara la traccia appena si sceglie l'allenamento audio
+  useEffect(() => {
+    if (!audioMode || free || !steps.length || audioEl.current) return;
+    let cancelled = false;
+    setAudioError(null);
+    setAudioProgress(0);
+    renderTrack(steps, import.meta.env.BASE_URL, (f) => !cancelled && setAudioProgress(f))
+      .then((blob) => {
+        if (cancelled) return;
+        const url = URL.createObjectURL(blob);
+        audioUrl.current = url;
+        const a = new Audio(url);
+        a.preload = 'auto';
+        a.addEventListener('pause', () => !a.ended && setPhase((p) => (p === 'corsa' ? 'pausa' : p)));
+        a.addEventListener('play', () => setPhase((p) => (p === 'pausa' ? 'corsa' : p)));
+        audioEl.current = a;
+        setAudioProgress(1);
+      })
+      .catch((e: Error) => {
+        if (cancelled) return;
+        setAudioError(e.message || 'Non sono riuscito a preparare l’audio.');
+        setAudioProgress(null);
+        setAudioMode(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioMode, free, session?.id]);
+
+  useEffect(
+    () => () => {
+      audioEl.current?.pause();
+      if (audioUrl.current) URL.revokeObjectURL(audioUrl.current);
+    },
+    [],
+  );
 
   const notify = useCallback(
     (text: string | null, kind: 'start' | 'tick' | 'end' | 'info') => {
@@ -91,7 +137,9 @@ export function Player() {
     if (phase !== 'corsa') return;
     const timer = setInterval(() => {
       const e = elapsedNow();
-      if (!free) {
+      if (audioMode) {
+        // gli avvisi sono già dentro la traccia audio
+      } else if (!free) {
         for (const c of cuesBetween(steps, lastElapsed.current, e)) {
           const kind = c.type === 'count' ? 'tick' : c.type === 'start' ? 'start' : c.type === 'end' ? 'end' : 'info';
           notify(cueText(c, steps), kind);
@@ -151,6 +199,21 @@ export function Player() {
   };
 
   const start = async () => {
+    if (audioMode && audioEl.current) {
+      const a = audioEl.current;
+      try {
+        await a.play();
+      } catch {
+        setAudioError('Il telefono non ha fatto partire l’audio: tocca di nuovo Via!');
+        return;
+      }
+      setupMediaSession(a, session?.title ?? 'Allenamento');
+      lastElapsed.current = 0;
+      setPhase('corsa');
+      setAwake(await keepAwake());
+      if (useGps) startGps();
+      return;
+    }
     unlockAudio();
     const saved = safeStorage().get(`giotto-run-clock-${id}`);
     let resumed = false;
@@ -172,6 +235,11 @@ export function Player() {
   };
 
   const pause = () => {
+    if (audioMode && audioEl.current) {
+      audioEl.current.pause();
+      setPhase('pausa');
+      return;
+    }
     if (!clock.current) return;
     clock.current.pauseStart = Date.now();
     persist();
@@ -179,6 +247,11 @@ export function Player() {
     if (settings?.voice) speak('Pausa');
   };
   const resume = () => {
+    if (audioMode && audioEl.current) {
+      void audioEl.current.play();
+      setPhase('corsa');
+      return;
+    }
     unlockAudio();
     const c = clock.current;
     if (!c?.pauseStart) return;
@@ -191,6 +264,13 @@ export function Player() {
 
   /** Salta alla fine dello step corrente. */
   const skip = () => {
+    if (audioMode && audioEl.current && !free) {
+      const pos = positionAt(steps, audioEl.current.currentTime);
+      if (steps[pos.index]?.kind === 'test' || steps[pos.index]?.kind === 'gara') testMark.current = pos.stepElapsed;
+      audioEl.current.currentTime = stepStart(steps, pos.index + 1) + 0.01;
+      force((x) => x + 1);
+      return;
+    }
     const c = clock.current;
     if (!c || free) return;
     const e = elapsedNow();
@@ -204,7 +284,8 @@ export function Player() {
   const finish = async () => {
     const e = elapsedNow();
     const c = clock.current;
-    const realSec = c ? ((c.pauseStart ?? Date.now()) - c.startedAt - c.pausedTotal) / 1000 : 0;
+    const realSec = audioMode && audioEl.current ? audioEl.current.currentTime : c ? ((c.pauseStart ?? Date.now()) - c.startedAt - c.pausedTotal) / 1000 : 0;
+    audioEl.current?.pause();
     if (watchId.current !== null) navigator.geolocation?.clearWatch(watchId.current);
     await releaseAwake();
     safeStorage().remove(`giotto-run-clock-${id}`);
@@ -270,6 +351,34 @@ export function Player() {
               Se blocchi il telefono o cambi app, il GPS si ferma (il tempo invece resta giusto). Per registrare a schermo spento usa un’app come Open GPX Tracker e poi importa il file GPX.
             </div>
           )}
+          {!free && (
+            <>
+              <hr />
+              <label className="row spread" style={{ minHeight: 44 }}>
+                <span>
+                  <strong>Allenamento audio</strong> <span className="tag yellow">prova</span>
+                  <span className="small muted" style={{ display: 'block' }}>
+                    Voce e bip anche a schermo spento: l’app prepara una traccia audio e la fa suonare come una canzone. Puoi bloccare il telefono.
+                  </span>
+                </span>
+                <input type="checkbox" checked={audioMode} onChange={(e) => setAudioMode(e.target.checked)} style={{ width: 28, height: 28 }} />
+              </label>
+              {audioMode && audioProgress !== null && audioProgress < 1 && (
+                <div className="small" role="status">
+                  Preparo l’audio… {Math.round(audioProgress * 100)}%
+                  <div style={{ height: 6, borderRadius: 3, background: 'var(--surface-2)', marginTop: 4 }}>
+                    <div style={{ width: `${Math.round(audioProgress * 100)}%`, height: '100%', borderRadius: 3, background: 'var(--track)' }} />
+                  </div>
+                </div>
+              )}
+              {audioMode && audioProgress === 1 && (
+                <div className="card ok small">
+                  Audio pronto. Alza il volume (funziona anche con il silenzioso). Se a schermo spento l’audio si ferma, apri Giotto Run da Safari invece che dall’icona e riprova.
+                </div>
+              )}
+              {audioError && <div className="card danger small">{audioError}</div>}
+            </>
+          )}
           <hr />
           <div className="row spread">
             <span className="small">
@@ -293,7 +402,7 @@ export function Player() {
           <strong>Consiglio:</strong> scaldati con gli esercizi di riscaldamento prima di premere Via. {treadmill ? 'Sul tapis roulant imposta la pendenza all’1%.' : ''}
         </div>
         <div className="controls" style={{ gridTemplateColumns: '1fr' }}>
-          <button className="btn block" style={{ minHeight: 72, fontSize: 30 }} onClick={start}>
+          <button className="btn block" style={{ minHeight: 72, fontSize: 30 }} onClick={start} disabled={audioMode && audioProgress !== 1}>
             <Icon name="play" size={28} /> Via!
           </button>
         </div>
@@ -398,4 +507,22 @@ export function Player() {
       </div>
     </div>
   );
+}
+
+/** Titolo e comandi nella schermata di blocco (play/pausa) per l'allenamento audio. */
+function setupMediaSession(a: HTMLAudioElement, title: string) {
+  const ms = (navigator as Navigator & { mediaSession?: MediaSession }).mediaSession;
+  if (!ms || typeof MediaMetadata === 'undefined') return;
+  try {
+    ms.metadata = new MediaMetadata({
+      title,
+      artist: 'Giotto Run',
+      album: 'Allenamento audio',
+      artwork: [{ src: `${import.meta.env.BASE_URL}icon-512.png`, sizes: '512x512', type: 'image/png' }],
+    });
+    ms.setActionHandler('play', () => void a.play());
+    ms.setActionHandler('pause', () => a.pause());
+  } catch {
+    /* non supportato */
+  }
 }

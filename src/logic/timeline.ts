@@ -34,26 +34,31 @@ export type Cue =
   | { type: 'count'; n: number }
   | { type: 'end' };
 
-/** Avvisi da dare tra due istanti (in secondi trascorsi). */
-export function cuesBetween(steps: Step[], from: number, to: number): Cue[] {
-  if (to <= from) return [];
-  const out: Cue[] = [];
+/** Tutti gli avvisi dell'allenamento con il loro istante (secondi dall'inizio), in ordine di passo. */
+export function cueSchedule(steps: Step[]): { t: number; cue: Cue }[] {
+  const out: { t: number; cue: Cue }[] = [];
   let t = 0;
-  const total = steps.reduce((a, b) => a + b.sec, 0);
   for (let i = 0; i < steps.length; i++) {
     const st = steps[i];
     const end = t + st.sec;
-    const crosses = (x: number) => from < x && x <= to;
-    if (i > 0 && crosses(t)) out.push({ type: 'start', index: i });
-    if (st.sec >= 240 && crosses(t + st.sec / 2)) out.push({ type: 'half', index: i });
-    if (st.sec >= 120 && crosses(end - 30)) out.push({ type: 'last30', index: i });
-    if (st.sec >= 20 && crosses(end - 10)) out.push({ type: 'last10', index: i });
-    if (st.sec >= 10 && crosses(end - 5)) out.push({ type: 'last5', index: i });
-    for (const n of [3, 2, 1]) if (st.sec >= 10 && crosses(end - n)) out.push({ type: 'count', n });
+    if (i > 0) out.push({ t, cue: { type: 'start', index: i } });
+    if (st.sec >= 240) out.push({ t: t + st.sec / 2, cue: { type: 'half', index: i } });
+    if (st.sec >= 120) out.push({ t: end - 30, cue: { type: 'last30', index: i } });
+    if (st.sec >= 20) out.push({ t: end - 10, cue: { type: 'last10', index: i } });
+    if (st.sec >= 10) out.push({ t: end - 5, cue: { type: 'last5', index: i } });
+    if (st.sec >= 10) for (const n of [3, 2, 1]) out.push({ t: end - n, cue: { type: 'count', n } });
     t = end;
   }
-  if (from < total && to >= total) out.push({ type: 'end' });
+  if (steps.length) out.push({ t, cue: { type: 'end' } });
   return out;
+}
+
+/** Avvisi da dare tra due istanti (in secondi trascorsi). */
+export function cuesBetween(steps: Step[], from: number, to: number): Cue[] {
+  if (to <= from) return [];
+  return cueSchedule(steps)
+    .filter((c) => from < c.t && c.t <= to)
+    .map((c) => c.cue);
 }
 
 const VERB: Record<Step['kind'], string> = {

@@ -455,3 +455,41 @@ describe('scala tutto', () => {
     expect('error' in shiftSessions(w, w.sessions[0].id, '2026-12-10', base, st0)).toBe(true);
   });
 });
+
+import { audioEvents, clipsNeeded, durationClips, numberIt, stepClips, voiceVocabulary } from '../src/logic/audioScript';
+
+describe('allenamento audio', () => {
+  it('numeri in lettere', () => {
+    expect([1, 8, 13, 21, 28, 30, 45, 99, 100, 120].map(numberIt)).toEqual([
+      'uno', 'otto', 'tredici', 'ventuno', 'ventotto', 'trenta', 'quarantacinque', 'novantanove', 'cento', 'centoventi',
+    ]);
+  });
+  it('durate a voce', () => {
+    expect(durationClips(30)).toEqual(['sec_30']);
+    expect(durationClips(60)).toEqual(['min_1']);
+    expect(durationClips(105)).toEqual(['min_1', 'e', 'sec_45']);
+    expect(durationClips(178)).toEqual(['min_3']);
+    expect(stepClips({ kind: 'corsa', sec: 180, label: '' })).toEqual(['corri_piano', 'per', 'min_3']);
+    expect(stepClips({ kind: 'gara', sec: 1800, label: '' })).toEqual(['via_gara']);
+  });
+  it('ogni seduta del piano usa solo frasi che esistono', () => {
+    const vocab = voiceVocabulary();
+    expect(vocab.min_1).toBe('un minuto');
+    expect(vocab.min_21).toBe('ventuno minuti');
+    const weeks = [generateWeek(base, initialState(base), 0, MON), generateWeek(runner, { ...initialState(runner), quality: 6 }, 0, MON)];
+    for (const w of weeks) for (const s of w.sessions) for (const k of clipsNeeded(s.steps)) expect(vocab[k], k).toBeDefined();
+  });
+  it('gli eventi seguono la timeline: avvio, cambio, 10 e 5 secondi, bip e fine', () => {
+    const steps = [
+      { kind: 'riscaldamento' as const, sec: 300, label: '' },
+      { kind: 'corsa' as const, sec: 60, label: '' },
+    ];
+    const ev = audioEvents(steps);
+    expect(ev[0]).toMatchObject({ t: 0, beep: 'start' });
+    expect(ev.find((e) => e.clips?.[0] === 'si_parte')!.clips).toEqual(['si_parte', 'riscaldamento', 'per', 'min_5']);
+    expect(ev.find((e) => e.clips?.[0] === 'corri_piano')!.t).toBeCloseTo(300.4);
+    expect(ev.filter((e) => e.clips?.[0] === 'dieci').map((e) => e.t)).toEqual([290, 350]);
+    expect(ev.filter((e) => e.beep === 'tick')).toHaveLength(6);
+    expect(ev[ev.length - 1].clips).toEqual(['fine']);
+  });
+});
