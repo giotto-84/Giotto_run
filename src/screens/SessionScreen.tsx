@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/db';
-import { deleteRun, findSession, moveSessionTo, skipSession, today } from '../db/actions';
+import { deleteRun, findSession, moveSessionTo, shiftSessionsTo, skipSession, today } from '../db/actions';
+import { MAX_SPILL_DAYS, weekEnd } from '../logic/progression';
 import { addDays, parseIso, WEEKDAYS_LONG, WEEKDAYS_SHORT } from '../logic/dates';
 import { sessionMinutes } from '../logic/generator';
 import { formatDuration, formatPace } from '../logic/paces';
 import { runPace } from '../logic/stats';
 import { DRILLS, getExercise, STRETCH, strengthCircuit, WARMUP } from '../data/exercises';
-import { Icon, Sheet, Thumb, TopBar, formatDate, fmt, useToast } from '../components/ui';
+import { Chips, Icon, Sheet, Thumb, TopBar, formatDate, fmt, useToast } from '../components/ui';
 import { SegBar, SegLegend, StepList, typeTag } from '../components/SessionBits';
 import { EditTimes } from '../components/EditTimes';
 import { WORKOUT_FOR_TYPE } from '../data/workouts';
@@ -30,6 +31,7 @@ export function SessionScreen() {
   const { id = '' } = useParams();
   const nav = useNavigate();
   const [moveOpen, setMoveOpen] = useState(false);
+  const [scaleAll, setScaleAll] = useState(true);
   const [editOpen, setEditOpen] = useState(false);
   const [toast, showToast] = useToast();
   const found = useLiveQuery(() => findSession(id), [id]);
@@ -54,7 +56,14 @@ export function SessionScreen() {
   const treadmill = profile.surfaces.includes('tapis');
   const drills = s.extras.includes('andature') || s.steps.some((x) => x.kind === 'andature');
   const advanced = (st?.phase === 'sviluppo') || (st?.ladder ?? 0) >= 6;
-  const isCurrentWeek = t >= week.start && t <= addDays(week.start, 6);
+  const isCurrentWeek = t >= week.start && t <= weekEnd(week);
+  const later = week.sessions.some((x) => x.id !== s.id && x.status === 'da_fare' && x.date > s.date && x.type !== 'gara');
+  // "scala tutto": dal giorno dopo (o da oggi, se è già passata) fino a una settimana avanti
+  const firstShift = s.date >= t ? addDays(s.date, 1) : t;
+  const shiftLimit = addDays(week.start, 6 + MAX_SPILL_DAYS);
+  const shiftDays = s.type === 'gara' ? [] : Array.from({ length: 7 }, (_, i) => addDays(firstShift, i)).filter((d) => d <= shiftLimit);
+  const scaling = scaleAll && later && shiftDays.length > 0;
+  const dayChoices = scaling ? shiftDays : [];
 
   const freeDays = Array.from({ length: 7 }, (_, i) => addDays(week.start, i)).filter(
     (date) => date >= t && date !== s.date && !week.sessions.some((x) => x.date === date && x.status !== 'saltata'),
@@ -129,7 +138,7 @@ export function SessionScreen() {
           </Link>
           {isCurrentWeek && (
             <div className="row">
-              <button className="btn ghost small grow" onClick={() => setMoveOpen(true)} disabled={!freeDays.length}>
+              <button className="btn ghost small grow" onClick={() => setMoveOpen(true)} disabled={!freeDays.length && !shiftDays.length}>
                 Sposta
               </button>
               {s.status === 'saltata' ? (
@@ -183,22 +192,46 @@ export function SessionScreen() {
 
       <EditTimes session={s} open={editOpen} onClose={() => setEditOpen(false)} onSaved={showToast} />
       <Sheet open={moveOpen} onClose={() => setMoveOpen(false)} label="Sposta a…">
-        <p className="small muted">Puoi spostarla in un giorno libero di questa settimana.</p>
+        {later && shiftDays.length > 0 && (
+          <div className="stack tight" style={{ marginBottom: 12 }}>
+            <Chips
+              label="Come spostare"
+              options={[
+                { value: 'tutto', label: 'Scala anche le successive' },
+                { value: 'solo', label: 'Sposta solo questa' },
+              ]}
+              value={[scaleAll ? 'tutto' : 'solo']}
+              onChange={([v]) => setScaleAll(v === 'tutto')}
+            />
+            <p className="small muted" style={{ margin: 0 }}>
+              {scaleAll
+                ? 'Questa seduta va nel giorno che scegli e tutte le successive slittano degli stessi giorni, nello stesso ordine. Se si arriva oltre domenica, la settimana si allunga un po’.'
+                : 'Sposti solo questa seduta in un giorno libero di questa settimana; le altre restano dove sono.'}
+            </p>
+          </div>
+        )}
+        {!scaling && <p className="small muted">Scegli un giorno libero di questa settimana.</p>}
         <div className="stack tight">
-          {freeDays.map((date) => (
+          {(scaling ? dayChoices : freeDays).map((date) => (
             <button
               key={date}
               className="btn secondary block"
               onClick={async () => {
-                const r = await moveSessionTo(s.id, date);
                 setMoveOpen(false);
-                showToast(r.error ?? r.warning ?? `Spostata a ${WEEKDAYS_LONG[parseIso(date).getDay()]}.`);
+                if (scaling) {
+                  const r = await shiftSessionsTo(s.id, date);
+                  showToast(r.error ?? [`Fatto: tutto slitta di ${r.delta === 1 ? '1 giorno' : `${r.delta} giorni`}.`, ...(r.warnings ?? [])].join(' '));
+                } else {
+                  const r = await moveSessionTo(s.id, date);
+                  showToast(r.error ?? r.warning ?? `Spostata a ${WEEKDAYS_LONG[parseIso(date).getDay()]}.`);
+                }
               }}
             >
               {WEEKDAYS_SHORT[parseIso(date).getDay()]} {parseIso(date).getDate()}
               {date === t ? ' · oggi' : ''}
             </button>
           ))}
+          {!scaling && !freeDays.length && <p className="small">Non ci sono giorni liberi in questa settimana: prova «Scala anche le successive».</p>}
         </div>
       </Sheet>
       {toast}

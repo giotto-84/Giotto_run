@@ -1,7 +1,7 @@
 import { db, currentWeek } from './db';
 import { addDays, daysBetween, iso, mondayOf } from '../logic/dates';
-import { generateWeek, initialState } from '../logic/generator';
-import { applyTest, moveSession, reviewWeek } from '../logic/progression';
+import { generateWeek, initialState, toEasy } from '../logic/generator';
+import { applyTest, moveSession, reviewWeek, shiftSessions, weekEnd } from '../logic/progression';
 import type { PlanState, Profile, ReviewResult, Run, Session, Step, TestResult, Week } from '../types';
 
 export const today = () => iso(new Date());
@@ -55,7 +55,7 @@ export async function ensureCurrentWeek(): Promise<ReviewResult | undefined> {
       await startPlan(profile);
       return undefined;
     }
-    const end = addDays(w.start, 6);
+    const end = weekEnd(w);
     if (t <= end) break;
     const runs = await db.runs.where('sessionId').startsWith(`w${w.index}-`).toArray();
     // sedute non fatte e passate: saltate
@@ -73,7 +73,15 @@ export async function ensureCurrentWeek(): Promise<ReviewResult | undefined> {
       if (empty.review.action === 'riduci') last = empty.review;
     }
     const start = gapWeeks >= 1 ? mondayOf(t) : nextStart;
-    const next = generateWeek(profile, st, w.index + 1, start);
+    // se la settimana appena chiusa è "slittata" dentro questa, i giorni già usati non si ripetono
+    const spill = start === nextStart && end > addDays(w.start, 6) ? addDays(end, 1) : undefined;
+    let next = generateWeek(profile, st, w.index + 1, start, spill);
+    if (!next.sessions.length) next = generateWeek(profile, st, w.index + 1, addDays(start, 7));
+    // mai due giorni intensi di fila a cavallo tra le due settimane
+    const first = next.sessions[0];
+    if (first?.hard && first.type !== 'gara' && closed.sessions.some((x) => x.hard && x.status === 'fatta' && x.date === addDays(first.date, -1))) {
+      next = { ...next, sessions: [toEasy(first, profile, st), ...next.sessions.slice(1)] };
+    }
     const s = st;
     await db.transaction('rw', db.state, db.weeks, async () => {
       await db.weeks.put(closed);
@@ -134,6 +142,18 @@ export async function moveSessionTo(id: string, date: string): Promise<{ warning
   if ('error' in res) return { error: res.error };
   await db.weeks.put(res.week);
   return { warning: res.warning };
+}
+
+/** "Scala tutto": sposta la seduta al nuovo giorno e fa slittare tutte le successive. */
+export async function shiftSessionsTo(id: string, date: string): Promise<{ warnings?: string[]; error?: string; delta?: number }> {
+  const found = await findSession(id);
+  const profile = await db.profile.get('me');
+  const st = await db.state.get('me');
+  if (!found || !profile || !st) return { error: 'Seduta non trovata.' };
+  const res = shiftSessions(found.week, id, date, profile, st);
+  if ('error' in res) return { error: res.error };
+  await db.weeks.put(res.week);
+  return { warnings: res.warnings, delta: res.delta };
 }
 
 export async function saveTestOnly(test: Omit<TestResult, 'id'>): Promise<string> {

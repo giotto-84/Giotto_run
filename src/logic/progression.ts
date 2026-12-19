@@ -193,6 +193,82 @@ export function moveSession(
   return { week: { ...week, sessions }, ...(warning ? { warning } : {}) };
 }
 
+/** Ultimo giorno della settimana: di solito domenica, ma più tardi se le sedute sono slittate. */
+export function weekEnd(week: Week): string {
+  const sunday = addDays(week.start, 6);
+  const last = week.sessions.filter((x) => x.status !== 'saltata').reduce((m, x) => (x.date > m ? x.date : m), sunday);
+  return last;
+}
+
+/** Quanti giorni al massimo una settimana può "sforare" in quella dopo. */
+export const MAX_SPILL_DAYS = 6;
+
+/**
+ * "Scala tutto": la seduta scelta va al nuovo giorno e tutte quelle successive ancora da fare
+ * slittano degli stessi giorni, nello stesso ordine.
+ * - le sedute già fatte o saltate e la gara restano dove sono (se un giorno è occupato si va al successivo);
+ * - si può sforare nella settimana dopo al massimo di MAX_SPILL_DAYS giorni: oltre, la seduta viene saltata;
+ * - con una gara, niente sedute dal giorno prima della gara in poi;
+ * - mai due giorni intensi di fila: la seduta che crea il problema diventa una corsa facile.
+ */
+export function shiftSessions(
+  week: Week,
+  sessionId: string,
+  newDate: string,
+  p: Profile,
+  st: PlanState,
+): { week: Week; warnings: string[]; delta: number } | { error: string } {
+  const target = week.sessions.find((y) => y.id === sessionId);
+  if (!target) return { error: 'Seduta non trovata.' };
+  if (target.type === 'gara') return { error: 'La gara non si sposta: cambia la data dal Profilo.' };
+  const delta = daysBetween(target.date, newDate);
+  if (delta <= 0) return { error: 'Scegli un giorno successivo a quello previsto.' };
+  const limit = addDays(week.start, 6 + MAX_SPILL_DAYS);
+  if (newDate > limit) return { error: 'Troppo avanti: puoi slittare al massimo di qualche giorno.' };
+
+  const moving = week.sessions
+    .filter((x) => x.status === 'da_fare' && x.type !== 'gara' && x.date >= target.date)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const movingIds = new Set(moving.map((x) => x.id));
+  const fixed = week.sessions.filter((x) => !movingIds.has(x.id));
+  const taken = new Set(fixed.filter((x) => x.status !== 'saltata').map((x) => x.date));
+  const raceStop = p.raceDate ? addDays(p.raceDate, -1) : undefined;
+  const warnings: string[] = [];
+  const placed: Session[] = [];
+  let prev = '';
+  for (const s of moving) {
+    let d = addDays(s.date, delta);
+    if (prev && d <= prev) d = addDays(prev, 1);
+    while (taken.has(d)) d = addDays(d, 1);
+    if (d > limit || (raceStop && d >= raceStop && week.sessions.some((x) => x.type === 'gara'))) {
+      placed.push({ ...s, status: 'saltata' });
+      warnings.push(`«${s.title}» non ci sta più ed è stata saltata.`);
+      continue;
+    }
+    placed.push({ ...s, date: d });
+    taken.add(d);
+    prev = d;
+  }
+
+  let sessions = [...fixed, ...placed].sort((a, b) => a.date.localeCompare(b.date));
+  // niente due giorni intensi consecutivi
+  const active = () => sessions.filter((x) => x.status !== 'saltata');
+  for (const s of active()) {
+    if (!s.hard || s.status !== 'da_fare' || s.type === 'gara' || !movingIds.has(s.id)) continue;
+    const near = active().some((y) => y.id !== s.id && y.hard && Math.abs(daysBetween(y.date, s.date)) === 1);
+    if (near) {
+      sessions = sessions.map((y) => (y.id === s.id ? toEasy(y, p, st) : y));
+      warnings.push(`«${s.title}» diventa una corsa facile, per non fare due giorni intensi di fila.`);
+    }
+  }
+  const out: Week = { ...week, sessions };
+  const end = weekEnd(out);
+  if (end > addDays(week.start, 6)) {
+    warnings.unshift(`La settimana si allunga fino a ${end.slice(8, 10)}/${end.slice(5, 7)}: la prossima inizierà subito dopo.`);
+  }
+  return { week: out, warnings, delta };
+}
+
 /** Prima seduta della settimana non ancora fatta, con data passata (da recuperare). */
 export function missedSessions(week: Week, today: string): Session[] {
   return week.sessions.filter((x) => x.status === 'da_fare' && x.date < today);
