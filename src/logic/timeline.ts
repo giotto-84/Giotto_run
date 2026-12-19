@@ -29,27 +29,36 @@ export type Cue =
   | { type: 'start'; index: number }
   | { type: 'half'; index: number }
   | { type: 'last30'; index: number }
+  | { type: 'last10'; index: number }
+  | { type: 'last5'; index: number }
   | { type: 'count'; n: number }
   | { type: 'end' };
+
+/** Tutti gli avvisi dell'allenamento con il loro istante (secondi dall'inizio), in ordine di passo. */
+export function cueSchedule(steps: Step[]): { t: number; cue: Cue }[] {
+  const out: { t: number; cue: Cue }[] = [];
+  let t = 0;
+  for (let i = 0; i < steps.length; i++) {
+    const st = steps[i];
+    const end = t + st.sec;
+    if (i > 0) out.push({ t, cue: { type: 'start', index: i } });
+    if (st.sec >= 240) out.push({ t: t + st.sec / 2, cue: { type: 'half', index: i } });
+    if (st.sec >= 120) out.push({ t: end - 30, cue: { type: 'last30', index: i } });
+    if (st.sec >= 20) out.push({ t: end - 10, cue: { type: 'last10', index: i } });
+    if (st.sec >= 10) out.push({ t: end - 5, cue: { type: 'last5', index: i } });
+    if (st.sec >= 10) for (const n of [3, 2, 1]) out.push({ t: end - n, cue: { type: 'count', n } });
+    t = end;
+  }
+  if (steps.length) out.push({ t, cue: { type: 'end' } });
+  return out;
+}
 
 /** Avvisi da dare tra due istanti (in secondi trascorsi). */
 export function cuesBetween(steps: Step[], from: number, to: number): Cue[] {
   if (to <= from) return [];
-  const out: Cue[] = [];
-  let t = 0;
-  const total = steps.reduce((a, b) => a + b.sec, 0);
-  for (let i = 0; i < steps.length; i++) {
-    const st = steps[i];
-    const end = t + st.sec;
-    const crosses = (x: number) => from < x && x <= to;
-    if (i > 0 && crosses(t)) out.push({ type: 'start', index: i });
-    if (st.sec >= 240 && crosses(t + st.sec / 2)) out.push({ type: 'half', index: i });
-    if (st.sec >= 120 && crosses(end - 30)) out.push({ type: 'last30', index: i });
-    for (const n of [3, 2, 1]) if (st.sec >= 10 && crosses(end - n)) out.push({ type: 'count', n });
-    t = end;
-  }
-  if (from < total && to >= total) out.push({ type: 'end' });
-  return out;
+  return cueSchedule(steps)
+    .filter((c) => from < c.t && c.t <= to)
+    .map((c) => c.cue);
 }
 
 const VERB: Record<Step['kind'], string> = {
@@ -82,6 +91,10 @@ export function cueText(c: Cue, steps: Step[]): string | null {
       return speechFor(steps[c.index]);
     case 'half':
       return 'Sei a metà';
+    case 'last10':
+      return 'Dieci secondi';
+    case 'last5':
+      return 'Cinque secondi';
     case 'last30':
       return 'Ancora trenta secondi';
     case 'count':
