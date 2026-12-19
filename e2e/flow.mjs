@@ -58,6 +58,13 @@ async function run(scheme) {
   await page.getByRole('heading', { name: 'Questa settimana' }).waitFor();
   await shot('08-oggi');
 
+  // riscaldamento dalla prima schermata
+  await page.getByRole('link', { name: 'Esercizi di riscaldamento' }).click();
+  await page.getByRole('heading', { name: /Circonduzioni delle caviglie/ }).waitFor();
+  await shot('08b-riscaldamento');
+  await page.getByRole('link', { name: /Ho finito il riscaldamento/ }).click();
+  await page.getByRole('heading', { name: 'Questa settimana' }).waitFor();
+
   await page.getByRole('link', { name: 'Piano' }).click();
   await page.getByRole('heading', { name: /La scala/ }).waitFor();
   await shot('09-piano');
@@ -132,6 +139,9 @@ async function run(scheme) {
 
   await page.getByRole('link', { name: 'Profilo' }).click();
   await page.getByRole('heading', { name: 'Durante la corsa' }).waitFor();
+  await page.getByText('Versione dell’app').waitFor();
+  const version = await page.locator('text=Versione dell’app >> xpath=.. >> strong').textContent();
+  if (version !== '0.6.0') errors.push(`[${scheme}] versione mostrata: ${version}`);
   await shot('21-profilo');
   await browser.close();
 }

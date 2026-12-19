@@ -1,12 +1,30 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+function commit(): string {
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA.slice(0, 7);
+  try {
+    return execSync('git rev-parse --short HEAD').toString().trim();
+  } catch {
+    return 'locale';
+  }
+}
 
 // BASE_PATH permette di pubblicare su GitHub Pages (/Giotto_run/) o alla radice di un dominio.
 const base = process.env.BASE_PATH ?? './';
 
 export default defineConfig({
   base,
+  // versione mostrata in Profilo: aiuta a capire se il telefono ha già l'ultimo aggiornamento
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    __BUILD_DATE__: JSON.stringify(new Date().toISOString()),
+    __COMMIT__: JSON.stringify(commit()),
+  },
   plugins: [
     react(),
     VitePWA({

@@ -112,6 +112,10 @@ export function Home() {
 
       <TodayCard session={todays} upcoming={upcoming} beforeStart={beforeStart} weekStart={week.start} onPostpone={todays ? () => shift(todays, addDays(t, 1)) : undefined} />
 
+      <Link className="btn secondary block" to="/riscaldamento">
+        <Icon name="book" /> Esercizi di riscaldamento
+      </Link>
+
       {missed.length > 0 && (
         <div className="card warn">
           <strong>Hai saltato {missed.length === 1 ? 'un allenamento' : `${missed.length} allenamenti`}</strong>

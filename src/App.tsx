@@ -14,6 +14,7 @@ import { Guide } from './screens/Guide';
 import { ExerciseDetail } from './screens/ExerciseDetail';
 import { Progress } from './screens/Progress';
 import { ProfileScreen } from './screens/ProfileScreen';
+import { WarmupScreen } from './screens/WarmupScreen';
 
 const TABS = [
   { to: '/', label: 'Oggi', icon: 'home' },
@@ -53,6 +54,7 @@ function Shell() {
           <Route path="/seduta/:id" element={<SessionScreen />} />
           <Route path="/corsa/:id" element={<Player />} />
           <Route path="/registra" element={<LogRun />} />
+          <Route path="/riscaldamento" element={<WarmupScreen />} />
           <Route path="/guida" element={<Guide />} />
           <Route path="/guida/:id" element={<ExerciseDetail />} />
           <Route path="/progressi" element={<Progress />} />
