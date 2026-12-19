@@ -2,8 +2,8 @@
 // Uso: node scripts/make-voice.mjs [--piper /percorso/modello.onnx]
 // Senza --piper usa espeak-ng (voce sintetica di riserva). Servono ffmpeg e il motore scelto.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'vite';
 
@@ -38,5 +38,9 @@ for (const [key, text] of Object.entries(vocab)) {
   ]);
   i++;
 }
-writeFileSync(join(OUT, 'README.txt'), `Registrazioni generate con ${piperModel ? 'Piper (' + piperModel.split('/').pop() + ')' : 'espeak-ng'} da scripts/make-voice.mjs.\n`);
+// accanto alle registrazioni: con che voce sono fatte e la sua licenza (MODEL_CARD della voce Piper)
+let info = `Registrazioni generate con ${piperModel ? 'Piper (' + piperModel.split('/').pop() + ')' : 'espeak-ng'} da scripts/make-voice.mjs.\n`;
+const card = piperModel && join(dirname(piperModel), 'MODEL_CARD');
+if (card && existsSync(card)) info += `\nVoce: https://huggingface.co/rhasspy/piper-voices\n\n${readFileSync(card, 'utf8')}`;
+writeFileSync(join(OUT, 'README.txt'), info);
 console.log(`${i} registrazioni create in ${OUT}`);
