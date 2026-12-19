@@ -149,6 +149,16 @@ export function ProfileScreen() {
 
       <section className="card stack tight">
         <h3>Informazioni</h3>
+        <div className="row spread small">
+          <span>Versione dell’app</span>
+          <strong className="num" style={{ fontSize: 20 }}>{__APP_VERSION__}</strong>
+        </div>
+        <div className="tiny muted" style={{ marginTop: -6 }}>
+          Pubblicata il {new Date(__BUILD_DATE__).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' })} alle{' '}
+          {new Date(__BUILD_DATE__).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })} · codice {__COMMIT__}
+        </div>
+        <span className="tiny muted">Dopo un aggiornamento, se la versione non cambia, chiudi del tutto l’app e riaprila.</span>
+        <hr />
         <p className="small muted">
           Giotto Run dà indicazioni generali di allenamento e non sostituisce il parere di un medico. Il piano è creato con regole fisse (niente intelligenza artificiale) e tutti i dati
           restano sul tuo dispositivo.
