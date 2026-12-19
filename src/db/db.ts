@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   vibration: true,
   theme: 'auto',
   gpsDefault: false,
+  audioMode: true,
 };
 
 export async function getSettings(): Promise<Settings> {

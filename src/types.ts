@@ -48,6 +48,8 @@ export interface Settings {
   vibration: boolean;
   theme: 'auto' | 'light' | 'dark';
   gpsDefault: boolean;
+  /** Allenamento audio (voce e bip anche a schermo spento). Se manca vale true. */
+  audioMode?: boolean;
 }
 
 export type Phase = 'base' | 'sviluppo';

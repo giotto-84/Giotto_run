@@ -49,6 +49,12 @@ export function ProfileScreen() {
           checked={settings.vibration}
           onChange={(v) => setS({ vibration: v })}
         />
+        <Toggle
+          label="Allenamento audio"
+          hint="Voce e bip anche a schermo spento. Se lo spegni, la guida a voce funziona solo con lo schermo acceso."
+          checked={settings.audioMode ?? true}
+          onChange={(v) => setS({ audioMode: v })}
+        />
         <Toggle label="GPS attivo di default" hint="Solo a schermo acceso." checked={settings.gpsDefault} onChange={(v) => setS({ gpsDefault: v })} />
       </section>
 

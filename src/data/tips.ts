@@ -31,6 +31,7 @@ export const TIPS: Tip[] = [
       'Android: app come “GPX Tracker” o “OsmAnd” esportano il file GPX allo stesso modo.',
       'Strava, Garmin Connect e Coros permettono di esportare il GPX di ogni attività dal sito o dall’app.',
       'Senza GPS va benissimo lo stesso: gli allenamenti sono a tempo e la voce ti guida.',
+      'Voce e bip invece funzionano anche a schermo spento grazie all’«Allenamento audio» (attivo da solo, si può spegnere in Profilo): l’app prepara una traccia con tutti gli avvisi e la fa suonare come una canzone.',
     ],
   },
   {
