@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, currentWeek } from '../db/db';
-import { ensureCurrentWeek, moveSessionTo, skipSession, today } from '../db/actions';
-import { addDays, daysBetween, parseIso, WEEK_ORDER, WEEKDAYS_LONG, WEEKDAYS_SHORT } from '../logic/dates';
+import { ensureCurrentWeek, moveSessionTo, shiftSessionsTo, skipSession, today } from '../db/actions';
+import { addDays, daysBetween, parseIso, WEEKDAYS_LONG, WEEKDAYS_SHORT } from '../logic/dates';
 import { sessionMinutes } from '../logic/generator';
-import { missedSessions, rungText } from '../logic/progression';
+import { missedSessions, rungText, weekEnd } from '../logic/progression';
 import { loadJump, shoeKm, SHOE_LIMIT_KM, weeklyKm } from '../logic/stats';
 import { LADDER } from '../logic/generator';
 import { Icon, fmt, useToast } from '../components/ui';
@@ -64,6 +64,11 @@ export function Home() {
     const r = await moveSessionTo(s.id, t);
     showToast(r.error ?? r.warning ?? 'Spostata a oggi.');
   };
+  /** Sposta la seduta al giorno indicato e fa slittare tutte le successive. */
+  const shift = async (s: Session, date: string) => {
+    const r = await shiftSessionsTo(s.id, date);
+    showToast(r.error ?? [`Fatto: il piano slitta di ${r.delta === 1 ? '1 giorno' : `${r.delta} giorni`}.`, ...(r.warnings ?? [])].join(' '));
+  };
 
   return (
     <div className="stack">
@@ -105,19 +110,24 @@ export function Home() {
         </div>
       )}
 
-      <TodayCard session={todays} upcoming={upcoming} beforeStart={beforeStart} weekStart={week.start} />
+      <TodayCard session={todays} upcoming={upcoming} beforeStart={beforeStart} weekStart={week.start} onPostpone={todays ? () => shift(todays, addDays(t, 1)) : undefined} />
 
-      {missed.length > 0 && !todays && (
+      {missed.length > 0 && (
         <div className="card warn">
           <strong>Hai saltato {missed.length === 1 ? 'un allenamento' : `${missed.length} allenamenti`}</strong>
           <p className="small" style={{ margin: '4px 0 8px' }}>
-            {missed[missed.length - 1].title} di {WEEKDAYS_LONG[parseIso(missed[missed.length - 1].date).getDay()]}. Puoi recuperarlo oggi, oppure lasciarlo perdere: il
-            piano si adatta.
+            {missed[0].title} di {WEEKDAYS_LONG[parseIso(missed[0].date).getDay()]}. Puoi farlo oggi e far slittare in avanti tutti gli allenamenti successivi, oppure lasciarlo
+            perdere: il piano si adatta.
           </p>
           <div className="row wrap">
-            <button className="btn small" onClick={() => recover(missed[missed.length - 1])}>
-              Recupera oggi
+            <button className="btn small" onClick={() => shift(missed[0], t)}>
+              Lo faccio oggi, scala il resto
             </button>
+            {!todays && missed.length === 1 && (
+              <button className="btn secondary small" onClick={() => recover(missed[0])}>
+                Sposta solo questo
+              </button>
+            )}
             <button className="btn secondary small" onClick={() => Promise.all(missed.map((m) => skipSession(m.id)))}>
               Lascia perdere
             </button>
@@ -130,7 +140,7 @@ export function Home() {
           <h2>Questa settimana</h2>
           <span className="tag">{week.kind === 'scarico' ? 'Scarico + test' : week.kind === 'gara' ? 'Settimana gara' : `Settimana ${week.index + 1}`}</span>
         </div>
-        <WeekStrip sessions={week.sessions} start={week.start} today={t} />
+        <WeekStrip sessions={week.sessions} start={week.start} end={weekEnd(week)} today={t} />
         <div className="tiles">
           <div className="tile">
             <div className="v">{doneCount}/{week.sessions.filter((s) => s.type !== 'rinforzo').length}</div>
@@ -184,7 +194,19 @@ export function Home() {
   );
 }
 
-function TodayCard({ session, upcoming, beforeStart, weekStart }: { session?: Session; upcoming?: Session; beforeStart: boolean; weekStart: string }) {
+function TodayCard({
+  session,
+  upcoming,
+  beforeStart,
+  weekStart,
+  onPostpone,
+}: {
+  session?: Session;
+  upcoming?: Session;
+  beforeStart: boolean;
+  weekStart: string;
+  onPostpone?: () => void;
+}) {
   if (session && session.status !== 'saltata') {
     const done = session.status === 'fatta';
     return (
@@ -208,6 +230,11 @@ function TodayCard({ session, upcoming, beforeStart, weekStart }: { session?: Se
             {session.type === 'rinforzo' && !done ? 'Vedi gli esercizi' : 'Dettagli'}
           </Link>
         </div>
+        {!done && session.type !== 'gara' && onPostpone && (
+          <button className="linkbtn" style={{ color: 'var(--track-ink)', marginTop: 8 }} onClick={onPostpone}>
+            Oggi non posso: rimanda a domani e scala il resto
+          </button>
+        )}
       </section>
     );
   }
@@ -230,10 +257,11 @@ function TodayCard({ session, upcoming, beforeStart, weekStart }: { session?: Se
   );
 }
 
-function WeekStrip({ sessions, start, today }: { sessions: Session[]; start: string; today: string }) {
+function WeekStrip({ sessions, start, end, today }: { sessions: Session[]; start: string; end: string; today: string }) {
+  const days = daysBetween(start, end) + 1;
   return (
     <div className="weekstrip">
-      {WEEK_ORDER.map((_, i) => {
+      {Array.from({ length: days }, (_, i) => {
         const date = addDays(start, i);
         const s = sessions.find((x) => x.date === date);
         const d = parseIso(date);

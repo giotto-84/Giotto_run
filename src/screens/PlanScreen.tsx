@@ -4,7 +4,7 @@ import { today } from '../db/actions';
 import { addDays, parseIso, WEEKDAYS_SHORT } from '../logic/dates';
 import { generateWeek, LADDER, maxWeeklyMin, sessionMinutes } from '../logic/generator';
 import { formatPace, humanDuration, kmh, trainingPaces } from '../logic/paces';
-import { raceFeasibility, rungText } from '../logic/progression';
+import { raceFeasibility, rungText, weekEnd } from '../logic/progression';
 import { TopBar, formatDate } from '../components/ui';
 import { SessionRow } from '../components/SessionBits';
 import type { PlanState } from '../types';
@@ -33,7 +33,8 @@ export function PlanScreen() {
     st.phase === 'base'
       ? { ...st, ladder: cur.kind === 'scarico' ? st.ladder : Math.min(LADDER.length - 1, st.ladder + 1) }
       : { ...st, weeklyMin: cur.kind === 'scarico' ? st.weeklyMin : Math.min(maxWeeklyMin(profile), Math.round(st.weeklyMin * 1.1)), quality: st.quality + 1 };
-  const preview = generateWeek(profile, projected, cur.index + 1, addDays(cur.start, 7));
+  const curEnd = weekEnd(cur);
+  const preview = generateWeek(profile, projected, cur.index + 1, addDays(cur.start, 7), curEnd > addDays(cur.start, 6) ? addDays(curEnd, 1) : undefined);
 
   return (
     <div className="stack">
@@ -56,7 +57,7 @@ export function PlanScreen() {
         <div className="row spread">
           <h2>Settimana {cur.index + 1}</h2>
           <span className="small muted">
-            {formatDate(cur.start)} – {formatDate(addDays(cur.start, 6))}
+            {formatDate(cur.start)} – {formatDate(weekEnd(cur))}
           </span>
         </div>
         {cur.kind === 'scarico' && <div className="card info small">Settimana di scarico: si corre un po’ meno per assorbire il lavoro fatto, e c’è il test.</div>}

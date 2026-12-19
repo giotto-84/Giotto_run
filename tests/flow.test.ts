@@ -56,3 +56,41 @@ describe('flusso del piano nel database', () => {
     expect(() => validateBackup({ format: 'giotto-pt-backup', data: {} })).toThrow(/Giotto PT/);
   });
 });
+
+import { shiftSessionsTo } from '../src/db/actions';
+
+describe('settimana slittata', () => {
+  it('la settimana dopo non ripete i giorni già usati e il bilancio arriva dopo lo slittamento', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await db.delete();
+    await db.open();
+    vi.setSystemTime(new Date(2027, 1, 1, 9)); // lunedì 1 febbraio
+    await startPlan(profile); // mar 2, gio 4, sab 6
+    const w0 = (await db.weeks.get(0))!;
+    vi.setSystemTime(new Date(2027, 1, 3, 9)); // mercoledì: ieri saltato
+    const r = await shiftSessionsTo(w0.sessions[0].id, '2027-02-03');
+    expect(r.error).toBeUndefined();
+    const shifted = (await db.weeks.get(0))!;
+    expect(shifted.sessions.map((s) => s.date)).toEqual(['2027-02-03', '2027-02-05', '2027-02-07']);
+    for (const s of shifted.sessions) await saveRun({ date: s.date + 'T18:00:00', sessionId: s.id, durationSec: totalSec(s.steps), rpe: 5, pain: 0, source: 'timer' });
+    vi.setSystemTime(new Date(2027, 1, 8, 9)); // lunedì
+    expect((await ensureCurrentWeek())?.action).toBe('avanza');
+    const w1 = (await db.weeks.get(1))!;
+    expect(w1.start).toBe('2027-02-08');
+    expect(w1.sessions.map((s) => s.date)).toEqual(['2027-02-09', '2027-02-11', '2027-02-13']);
+
+    // slittamento oltre la domenica: il bilancio aspetta lunedì
+    vi.setSystemTime(new Date(2027, 1, 10, 9)); // mercoledì
+    await shiftSessionsTo(w1.sessions[0].id, '2027-02-12'); // +3 → ven 12, dom 14, mar 16
+    expect((await db.weeks.get(1))!.sessions.map((s) => s.date)).toEqual(['2027-02-12', '2027-02-14', '2027-02-16']);
+    vi.setSystemTime(new Date(2027, 1, 15, 9)); // lunedì: la settimana 1 non è ancora finita
+    await ensureCurrentWeek();
+    expect(await db.weeks.get(2)).toBeUndefined();
+    vi.setSystemTime(new Date(2027, 1, 17, 9)); // mercoledì
+    await ensureCurrentWeek();
+    const w2 = (await db.weeks.get(2))!;
+    expect(w2.start).toBe('2027-02-15');
+    expect(w2.sessions.every((s) => s.date >= '2027-02-17')).toBe(true);
+    expect(w2.sessions.length).toBeGreaterThan(0);
+  });
+});

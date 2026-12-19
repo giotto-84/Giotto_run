@@ -384,3 +384,67 @@ describe('modifica dei tempi', () => {
     expect(describeSteps(cont)).toBe('20 min di corsa');
   });
 });
+
+import { shiftSessions, weekEnd } from '../src/logic/progression';
+
+describe('scala tutto', () => {
+  // principiante: mar 24, gio 26, sab 28
+  const st0 = initialState(base);
+  const w = generateWeek(base, st0, 0, MON);
+
+  it('salto martedì e lo faccio mercoledì: tutte le successive slittano di un giorno', () => {
+    const res = shiftSessions(w, w.sessions[0].id, '2026-11-25', base, st0);
+    expect('week' in res).toBe(true);
+    if (!('week' in res)) return;
+    expect(res.delta).toBe(1);
+    expect(res.week.sessions.map((s) => s.date)).toEqual(['2026-11-25', '2026-11-27', '2026-11-29']);
+    expect(weekEnd(res.week)).toBe('2026-11-29');
+  });
+
+  it('se si sfora la domenica la settimana si allunga', () => {
+    const res = shiftSessions(w, w.sessions[0].id, '2026-11-26', base, st0);
+    if (!('week' in res)) throw new Error(res.error);
+    expect(res.week.sessions.map((s) => s.date)).toEqual(['2026-11-26', '2026-11-28', '2026-11-30']);
+    expect(weekEnd(res.week)).toBe('2026-11-30');
+    expect(res.warnings[0]).toMatch(/si allunga/);
+  });
+
+  it('le sedute già fatte restano ferme e si salta il giorno occupato', () => {
+    const done = { ...w, sessions: w.sessions.map((s, i) => (i === 1 ? { ...s, status: 'fatta' as const } : s)) };
+    const res = shiftSessions(done, done.sessions[0].id, '2026-11-26', base, st0);
+    if (!('week' in res)) throw new Error(res.error);
+    const byId = Object.fromEntries(res.week.sessions.map((s) => [s.id, s.date]));
+    expect(byId[w.sessions[1].id]).toBe('2026-11-26'); // fatta, ferma
+    expect(byId[w.sessions[0].id]).toBe('2026-11-27'); // giorno occupato → successivo
+    expect(byId[w.sessions[2].id]).toBe('2026-11-30');
+  });
+
+  it('niente due giorni intensi di fila: la seduta intensa che si avvicina diventa facile', () => {
+    const st = { ...initialState(runner), quality: 4 };
+    const rw = generateWeek(runner, st, 0, MON); // lun facile, mer qualità, ven facile, dom lungo
+    const q = rw.sessions.find((s) => s.hard && s.type !== 'lungo')!;
+    // sposto la qualità di 3 giorni (mer → sab): facile ven → lun, lungo dom → mar
+    const res = shiftSessions(rw, q.id, '2026-11-28', runner, st);
+    if (!('week' in res)) throw new Error(res.error);
+    const hard = res.week.sessions.filter((s) => s.hard && s.status !== 'saltata').map((s) => s.date).sort();
+    for (let i = 1; i < hard.length; i++) expect(addDays(hard[i - 1], 1)).not.toBe(hard[i]);
+  });
+
+  it('la gara non si sposta e non si scala oltre il giorno prima della gara', () => {
+    const p = { ...runner, raceDate: '2026-12-06' };
+    const st = initialState(p);
+    const gw = generateWeek(p, st, 1, '2026-11-30');
+    const race = gw.sessions.find((s) => s.type === 'gara')!;
+    expect('error' in shiftSessions(gw, race.id, '2026-12-07', p, st)).toBe(true);
+    const firstRun = gw.sessions[0];
+    const res = shiftSessions(gw, firstRun.id, addDays(firstRun.date, 4), p, st);
+    if (!('week' in res)) throw new Error(res.error);
+    expect(res.week.sessions.find((s) => s.type === 'gara')!.date).toBe('2026-12-06');
+    for (const s of res.week.sessions.filter((x) => x.status === 'da_fare' && x.type !== 'gara')) expect(s.date < '2026-12-05').toBe(true);
+  });
+
+  it('errori: indietro o troppo avanti', () => {
+    expect('error' in shiftSessions(w, w.sessions[1].id, '2026-11-24', base, st0)).toBe(true);
+    expect('error' in shiftSessions(w, w.sessions[0].id, '2026-12-10', base, st0)).toBe(true);
+  });
+});
