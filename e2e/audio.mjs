@@ -44,7 +44,8 @@ await last.click();
 await page.getByRole('link', { name: /Inizia allenamento guidato/ }).click();
 await page.getByText('Allenamento audio').waitFor();
 const t0 = Date.now();
-await page.locator('label:has-text("Allenamento audio") input[type=checkbox]').check();
+// attivo da solo: la traccia si prepara appena si apre l'allenamento
+if (!(await page.locator('label:has-text("Allenamento audio") input[type=checkbox]').isChecked())) errors.push('allenamento audio non attivo di default');
 await page.getByText('Audio pronto').waitFor({ timeout: 120000 });
 console.log(`traccia preparata in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 await page.screenshot({ path: `${OUT}/light-40-audio-pronto.png`, fullPage: true });

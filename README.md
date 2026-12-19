@@ -32,3 +32,22 @@ node e2e/flow.mjs   # screenshot in ./screenshots
 ```
 
 Pubblicazione: il workflow `.github/workflows/deploy.yml` pubblica su GitHub Pages a ogni push su `main` (Settings → Pages → Source: GitHub Actions).
+
+## Voce dell'allenamento audio
+
+Le frasi dell'allenamento audio sono piccoli file in `public/voice/` (uno per frase, elenco in `voiceVocabulary()` di `src/logic/audioScript.ts`), generati con `scripts/make-voice.mjs`. Oggi sono fatti con **Piper** e la voce italiana `it_IT-paola-medium` (licenza dei dati di addestramento: CC0; dettagli in `public/voice/README.txt`). Senza `--piper` lo script usa **espeak-ng** (voce di riserva, un po' robotica).
+
+Per rigenerarli (per esempio dopo aver aggiunto frasi), in un ambiente che può raggiungere `huggingface.co` e `us.aws.cdn.hf.co` (da lì arrivano i file del modello):
+
+```bash
+pip install piper-tts
+mkdir -p /tmp/piper && cd /tmp/piper
+# voce italiana: controllare prima la licenza nel MODEL_CARD della voce
+curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/it/it_IT/paola/medium/it_IT-paola-medium.onnx
+curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/it/it_IT/paola/medium/it_IT-paola-medium.onnx.json
+curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/it/it_IT/paola/medium/MODEL_CARD
+cd -
+node scripts/make-voice.mjs --piper /tmp/piper/it_IT-paola-medium.onnx
+```
+
+Poi ascoltare qualche file in `public/voice/`, provare `e2e/audio.mjs` e pubblicare. Se un giorno la licenza della voce `paola` non andasse più bene, provare `it_IT-riccardo-x_low`.

@@ -54,10 +54,15 @@ interface Source {
  * Dispone voce e bip nel tempo. Se due frasi si sovrappongono la seconda aspetta la fine della prima;
  * gli avvisi secondari ("sei a metà", "dieci secondi"…) si saltano se arriverebbero troppo in ritardo.
  */
-export function layout(steps: Step[], clips: Clips): { sources: Source[]; totalSamples: number } {
+export interface TrackOptions {
+  voice?: boolean;
+  beeps?: boolean;
+}
+
+export function layout(steps: Step[], clips: Clips, opts: TrackOptions = {}): { sources: Source[]; totalSamples: number } {
   const sources: Source[] = [];
   let speechEnd = 0; // secondi
-  for (const ev of audioEvents(steps)) {
+  for (const ev of audioEvents(steps, opts)) {
     if (ev.beep) {
       for (const b of beepSamples(ev.beep)) sources.push({ start: Math.round((ev.t + b.at) * SR), data: b.data });
       continue;
@@ -83,9 +88,9 @@ export function layout(steps: Step[], clips: Clips): { sources: Source[]; totalS
 }
 
 /** Crea la traccia MP3 completa. `onProgress` riceve un valore da 0 a 1. */
-export async function renderTrack(steps: Step[], baseUrl: string, onProgress?: (f: number) => void): Promise<Blob> {
-  const clips = await loadClips(clipsNeeded(steps), baseUrl);
-  const { sources, totalSamples } = layout(steps, clips);
+export async function renderTrack(steps: Step[], baseUrl: string, onProgress?: (f: number) => void, opts: TrackOptions = {}): Promise<Blob> {
+  const clips = await loadClips(clipsNeeded(steps, opts), baseUrl);
+  const { sources, totalSamples } = layout(steps, clips, opts);
   const enc = new Mp3Encoder(1, SR, KBPS);
   const parts: BlobPart[] = [];
   const CHUNK = 1152 * 40;

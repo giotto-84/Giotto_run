@@ -492,4 +492,10 @@ describe('allenamento audio', () => {
     expect(ev.filter((e) => e.beep === 'tick')).toHaveLength(6);
     expect(ev[ev.length - 1].clips).toEqual(['fine']);
   });
+  it('rispetta le impostazioni: senza voce solo bip, senza bip solo voce', () => {
+    const steps = [{ kind: 'corsa' as const, sec: 120, label: '' }];
+    expect(audioEvents(steps, { voice: false }).every((e) => e.beep)).toBe(true);
+    expect(audioEvents(steps, { beeps: false }).every((e) => e.clips)).toBe(true);
+    expect(clipsNeeded(steps, { voice: false })).toEqual([]);
+  });
 });

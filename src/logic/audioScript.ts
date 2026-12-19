@@ -100,8 +100,10 @@ export interface AudioEvent {
 }
 
 /** Tutto quello che si sente nella traccia, in ordine di tempo. Stesse regole dell'allenamento guidato. */
-export function audioEvents(steps: Step[]): AudioEvent[] {
+export function audioEvents(steps: Step[], opts: { voice?: boolean; beeps?: boolean } = {}): AudioEvent[] {
   if (!steps.length) return [];
+  const voice = opts.voice ?? true;
+  const beeps = opts.beeps ?? true;
   const ev: AudioEvent[] = [
     { t: 0, beep: 'start' },
     { t: 0.4, clips: ['si_parte', ...stepClips(steps[0])] },
@@ -131,10 +133,10 @@ export function audioEvents(steps: Step[]): AudioEvent[] {
         break;
     }
   }
-  return ev.sort((a, b) => a.t - b.t);
+  return ev.filter((e) => (e.beep ? beeps : voice)).sort((a, b) => a.t - b.t);
 }
 
 /** Tutti i file audio che servono per una seduta (da scaricare prima di preparare la traccia). */
-export function clipsNeeded(steps: Step[]): string[] {
-  return [...new Set(audioEvents(steps).flatMap((e) => e.clips ?? []))];
+export function clipsNeeded(steps: Step[], opts: { voice?: boolean; beeps?: boolean } = {}): string[] {
+  return [...new Set(audioEvents(steps, opts).flatMap((e) => e.clips ?? []))];
 }

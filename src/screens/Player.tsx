@@ -62,6 +62,7 @@ export function Player() {
     getSettings().then((s) => {
       setSettings(s);
       setUseGps(s.gpsDefault);
+      setAudioMode(s.audioMode ?? true);
     });
   }, []);
 
@@ -79,11 +80,11 @@ export function Player() {
 
   // prepara la traccia appena si sceglie l'allenamento audio
   useEffect(() => {
-    if (!audioMode || free || !steps.length || audioEl.current) return;
+    if (!audioMode || free || !steps.length || audioEl.current || !settings) return;
     let cancelled = false;
     setAudioError(null);
     setAudioProgress(0);
-    renderTrack(steps, import.meta.env.BASE_URL, (f) => !cancelled && setAudioProgress(f))
+    renderTrack(steps, import.meta.env.BASE_URL, (f) => !cancelled && setAudioProgress(f), { voice: settings.voice, beeps: settings.beeps })
       .then((blob) => {
         if (cancelled) return;
         const url = URL.createObjectURL(blob);
@@ -105,7 +106,7 @@ export function Player() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audioMode, free, session?.id]);
+  }, [audioMode, free, session?.id, settings]);
 
   useEffect(
     () => () => {
@@ -356,12 +357,20 @@ export function Player() {
               <hr />
               <label className="row spread" style={{ minHeight: 44 }}>
                 <span>
-                  <strong>Allenamento audio</strong> <span className="tag yellow">prova</span>
+                  <strong>Allenamento audio</strong>
                   <span className="small muted" style={{ display: 'block' }}>
-                    Voce e bip anche a schermo spento: l’app prepara una traccia audio e la fa suonare come una canzone. Puoi bloccare il telefono.
+                    Voce e bip anche a schermo spento: puoi bloccare il telefono e metterlo in tasca.
                   </span>
                 </span>
-                <input type="checkbox" checked={audioMode} onChange={(e) => setAudioMode(e.target.checked)} style={{ width: 28, height: 28 }} />
+                <input
+                  type="checkbox"
+                  checked={audioMode}
+                  onChange={(e) => {
+                    setAudioMode(e.target.checked);
+                    if (settings) void db.settings.put({ ...settings, audioMode: e.target.checked });
+                  }}
+                  style={{ width: 28, height: 28 }}
+                />
               </label>
               {audioMode && audioProgress !== null && audioProgress < 1 && (
                 <div className="small" role="status">
@@ -373,7 +382,7 @@ export function Player() {
               )}
               {audioMode && audioProgress === 1 && (
                 <div className="card ok small">
-                  Audio pronto. Alza il volume (funziona anche con il silenzioso). Se a schermo spento l’audio si ferma, apri Giotto Run da Safari invece che dall’icona e riprova.
+                  Audio pronto. Alza il volume: funziona anche con il silenzioso.
                 </div>
               )}
               {audioError && <div className="card danger small">{audioError}</div>}
@@ -387,6 +396,10 @@ export function Player() {
             <button
               className="btn secondary small"
               onClick={() => {
+                if (audioMode && !free) {
+                  void new Audio(`${import.meta.env.BASE_URL}voice/si_parte.mp3`).play();
+                  return;
+                }
                 unlockAudio();
                 speak('Prova audio. Mi senti?');
                 beep();
@@ -403,7 +416,13 @@ export function Player() {
         </div>
         <div className="controls" style={{ gridTemplateColumns: '1fr' }}>
           <button className="btn block" style={{ minHeight: 72, fontSize: 30 }} onClick={start} disabled={audioMode && audioProgress !== 1}>
-            <Icon name="play" size={28} /> Via!
+            {audioMode && !free && audioProgress !== 1 ? (
+              <>Preparo l’audio… {Math.round((audioProgress ?? 0) * 100)}%</>
+            ) : (
+              <>
+                <Icon name="play" size={28} /> Via!
+              </>
+            )}
           </button>
         </div>
       </div>

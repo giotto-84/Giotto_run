@@ -141,7 +141,7 @@ async function run(scheme) {
   await page.getByRole('heading', { name: 'Durante la corsa' }).waitFor();
   await page.getByText('Versione dell’app').waitFor();
   const version = await page.locator('text=Versione dell’app >> xpath=.. >> strong').textContent();
-  if (version !== '0.6.0') errors.push(`[${scheme}] versione mostrata: ${version}`);
+  if (version !== '0.7.0') errors.push(`[${scheme}] versione mostrata: ${version}`);
   await shot('21-profilo');
   await browser.close();
 }
