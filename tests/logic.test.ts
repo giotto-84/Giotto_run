@@ -8,7 +8,7 @@ import { parseGpx } from '../src/logic/gpx';
 import { acceptFix, haversine, trackDistance } from '../src/logic/geo';
 import { buildReminderIcs } from '../src/logic/ics';
 import { canTrain, fromGiottoPtBackup } from '../src/logic/parq';
-import { cuesBetween, positionAt } from '../src/logic/timeline';
+import { cuesBetween, cueText, positionAt } from '../src/logic/timeline';
 import { loadJump, weeklyKm } from '../src/logic/stats';
 
 const base: Profile = {
@@ -330,6 +330,13 @@ describe('promemoria, PAR-Q e altro', () => {
     expect(cues).toContain('start');
     expect(cuesBetween(steps, 0, 151).map((c) => c.type)).toContain('half');
     expect(cuesBetween(steps, 358.5, 360).map((c) => c.type)).toEqual(['count', 'end']);
+    // avvisi a voce a 10 e 5 secondi dalla fine di ogni passo
+    expect(cuesBetween(steps, 289, 291).map((c) => c.type)).toEqual(['last10']);
+    expect(cuesBetween(steps, 294, 296).map((c) => c.type)).toEqual(['last5']);
+    expect(cuesBetween(steps, 349, 351).map((c) => c.type)).toEqual(['last10']);
+    expect(cuesBetween(steps, 354, 356).map((c) => c.type)).toEqual(['last5']);
+    expect(cueText({ type: 'last10', index: 0 }, steps)).toBe('Dieci secondi');
+    expect(cueText({ type: 'last5', index: 0 }, steps)).toBe('Cinque secondi');
   });
   it('km settimanali e salto di carico', () => {
     const runs: Run[] = [

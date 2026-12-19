@@ -29,6 +29,8 @@ export type Cue =
   | { type: 'start'; index: number }
   | { type: 'half'; index: number }
   | { type: 'last30'; index: number }
+  | { type: 'last10'; index: number }
+  | { type: 'last5'; index: number }
   | { type: 'count'; n: number }
   | { type: 'end' };
 
@@ -45,6 +47,8 @@ export function cuesBetween(steps: Step[], from: number, to: number): Cue[] {
     if (i > 0 && crosses(t)) out.push({ type: 'start', index: i });
     if (st.sec >= 240 && crosses(t + st.sec / 2)) out.push({ type: 'half', index: i });
     if (st.sec >= 120 && crosses(end - 30)) out.push({ type: 'last30', index: i });
+    if (st.sec >= 20 && crosses(end - 10)) out.push({ type: 'last10', index: i });
+    if (st.sec >= 10 && crosses(end - 5)) out.push({ type: 'last5', index: i });
     for (const n of [3, 2, 1]) if (st.sec >= 10 && crosses(end - n)) out.push({ type: 'count', n });
     t = end;
   }
@@ -82,6 +86,10 @@ export function cueText(c: Cue, steps: Step[]): string | null {
       return speechFor(steps[c.index]);
     case 'half':
       return 'Sei a metà';
+    case 'last10':
+      return 'Dieci secondi';
+    case 'last5':
+      return 'Cinque secondi';
     case 'last30':
       return 'Ancora trenta secondi';
     case 'count':
