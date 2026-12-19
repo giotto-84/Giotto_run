@@ -499,3 +499,19 @@ describe('allenamento audio', () => {
     expect(clipsNeeded(steps, { voice: false })).toEqual([]);
   });
 });
+
+import { existsSync } from 'node:fs';
+import { DEFAULT_VOICE, VOICES, voiceOf, voiceUrl } from '../src/logic/voices';
+
+describe('voci', () => {
+  it('ogni voce ha la registrazione di ogni frase', () => {
+    const keys = Object.keys(voiceVocabulary());
+    for (const v of VOICES) for (const k of keys) expect(existsSync(`public/voice/${v.id}/${k}.mp3`), `${v.id}/${k}`).toBe(true);
+  });
+  it('voce predefinita e indirizzi', () => {
+    expect(voiceOf(undefined).id).toBe(DEFAULT_VOICE);
+    expect(voiceOf('non-esiste').id).toBe(DEFAULT_VOICE);
+    expect(voiceOf('riccardo').name).toBe('Riccardo');
+    expect(voiceUrl('/Giotto_run/', 'serena', 'fine')).toBe('/Giotto_run/voice/serena/fine.mp3');
+  });
+});

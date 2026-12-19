@@ -494,6 +494,10 @@ textarea.input {
 .stepper input:focus {
   outline: none;
 }
+input[type='radio'],
+input[type='checkbox'] {
+  accent-color: var(--track);
+}
 input[type='range'] {
   width: 100%;
   accent-color: var(--track);

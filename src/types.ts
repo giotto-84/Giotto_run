@@ -50,6 +50,8 @@ export interface Settings {
   gpsDefault: boolean;
   /** Allenamento audio (voce e bip anche a schermo spento). Se manca vale true. */
   audioMode?: boolean;
+  /** Voce dell'allenamento audio (id in src/logic/voices.ts). Se manca vale la voce predefinita. */
+  voiceId?: string;
 }
 
 export type Phase = 'base' | 'sviluppo';

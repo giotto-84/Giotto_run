@@ -11,6 +11,7 @@ import { beep, canVibrate, keepAwake, releaseAwake, safeStorage, speak, unlockAu
 import { Icon } from '../components/ui';
 import { TrackOval } from '../components/TrackOval';
 import { renderTrack } from '../audio/renderTrack';
+import { voiceOf, voiceUrl } from '../logic/voices';
 import type { Session, Settings, Step } from '../types';
 
 export interface RunDraft {
@@ -84,7 +85,7 @@ export function Player() {
     let cancelled = false;
     setAudioError(null);
     setAudioProgress(0);
-    renderTrack(steps, import.meta.env.BASE_URL, (f) => !cancelled && setAudioProgress(f), { voice: settings.voice, beeps: settings.beeps })
+    renderTrack(steps, import.meta.env.BASE_URL, (f) => !cancelled && setAudioProgress(f), { voice: settings.voice, beeps: settings.beeps, voiceId: settings.voiceId })
       .then((blob) => {
         if (cancelled) return;
         const url = URL.createObjectURL(blob);
@@ -397,7 +398,7 @@ export function Player() {
               className="btn secondary small"
               onClick={() => {
                 if (audioMode && !free) {
-                  void new Audio(`${import.meta.env.BASE_URL}voice/si_parte.mp3`).play();
+                  void new Audio(voiceUrl(import.meta.env.BASE_URL, voiceOf(settings.voiceId).id, 'si_parte')).play();
                   return;
                 }
                 unlockAudio();
