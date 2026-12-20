@@ -5,7 +5,7 @@ import { cueSchedule } from './timeline';
  * "Allenamento audio": l'intero allenamento diventa una traccia unica con voce e bip
  * già ai secondi giusti, che il telefono riproduce come musica anche a schermo spento.
  * Qui c'è solo la parte "di testo": quali frasi dire e quando. Le frasi sono composte
- * da piccoli file audio registrati in anticipo (public/voice/<chiave>.mp3).
+ * da piccoli file audio registrati in anticipo (public/voice/<voce>/<chiave>.mp3).
  */
 
 const UNITS = ['zero', 'uno', 'due', 'tre', 'quattro', 'cinque', 'sei', 'sette', 'otto', 'nove', 'dieci', 'undici', 'dodici', 'tredici', 'quattordici', 'quindici', 'sedici', 'diciassette', 'diciotto', 'diciannove'];

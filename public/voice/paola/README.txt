@@ -1,5 +1,7 @@
 Registrazioni generate con Piper (it_IT-paola-medium.onnx) da scripts/make-voice.mjs.
 
+Crediti: Voce Piper “paola” (dati CC0).
+
 Voce: https://huggingface.co/rhasspy/piper-voices
 
 # Model card for paola (medium)

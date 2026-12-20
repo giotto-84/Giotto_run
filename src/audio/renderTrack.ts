@@ -1,6 +1,7 @@
 import { Mp3Encoder } from '@breezystack/lamejs';
 import type { Step } from '../types';
 import { audioEvents, clipsNeeded, type Beep } from '../logic/audioScript';
+import { DEFAULT_VOICE, voiceOf, voiceUrl } from '../logic/voices';
 
 /** Frequenza della traccia: bassa per tenere il file piccolo, più che sufficiente per voce e bip. */
 export const SR = 22050;
@@ -9,14 +10,27 @@ const GAP = 0.05; // pausa tra i pezzi di una frase (secondi)
 
 type Clips = Map<string, Float32Array>;
 
+/** Scarica un file della voce; se manca (per esempio offline e voce non ancora salvata) usa la voce predefinita. */
+async function fetchClip(key: string, baseUrl: string, voiceId: string): Promise<ArrayBuffer> {
+  const tryFetch = async (id: string) => {
+    try {
+      const res = await fetch(voiceUrl(baseUrl, id, key));
+      return res.ok ? await res.arrayBuffer() : null;
+    } catch {
+      return null;
+    }
+  };
+  const buf = (await tryFetch(voiceId)) ?? (voiceId !== DEFAULT_VOICE ? await tryFetch(DEFAULT_VOICE) : null);
+  if (!buf) throw new Error(`Manca la registrazione «${key}».`);
+  return buf;
+}
+
 /** Scarica e decodifica i file della voce (già alla frequenza della traccia). */
-export async function loadClips(keys: string[], baseUrl: string): Promise<Clips> {
+export async function loadClips(keys: string[], baseUrl: string, voiceId: string = DEFAULT_VOICE): Promise<Clips> {
   const out: Clips = new Map();
   await Promise.all(
     keys.map(async (k) => {
-      const res = await fetch(`${baseUrl}voice/${k}.mp3`);
-      if (!res.ok) throw new Error(`Manca la registrazione «${k}».`);
-      const buf = await res.arrayBuffer();
+      const buf = await fetchClip(k, baseUrl, voiceId);
       const ctx = new OfflineAudioContext(1, SR, SR);
       const audio = await ctx.decodeAudioData(buf);
       out.set(k, audio.getChannelData(0).slice());
@@ -57,6 +71,8 @@ interface Source {
 export interface TrackOptions {
   voice?: boolean;
   beeps?: boolean;
+  /** Quale voce usare (id in src/logic/voices.ts). */
+  voiceId?: string;
 }
 
 export function layout(steps: Step[], clips: Clips, opts: TrackOptions = {}): { sources: Source[]; totalSamples: number } {
@@ -89,7 +105,7 @@ export function layout(steps: Step[], clips: Clips, opts: TrackOptions = {}): { 
 
 /** Crea la traccia MP3 completa. `onProgress` riceve un valore da 0 a 1. */
 export async function renderTrack(steps: Step[], baseUrl: string, onProgress?: (f: number) => void, opts: TrackOptions = {}): Promise<Blob> {
-  const clips = await loadClips(clipsNeeded(steps, opts), baseUrl);
+  const clips = await loadClips(clipsNeeded(steps, opts), baseUrl, voiceOf(opts.voiceId).id);
   const { sources, totalSamples } = layout(steps, clips, opts);
   const enc = new Mp3Encoder(1, SR, KBPS);
   const parts: BlobPart[] = [];

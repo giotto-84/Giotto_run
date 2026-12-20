@@ -47,7 +47,15 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,jpg,woff2,mp3}'],
+        // con l'app si salva solo la voce predefinita; le altre quando si scelgono nel Profilo (cache "voci")
+        globPatterns: ['**/*.{js,css,html,svg,png,jpg,woff2}', 'voice/paola/*.mp3'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.includes('/voice/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'voci', expiration: { maxEntries: 2000 } },
+          },
+        ],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
     }),

@@ -7,6 +7,8 @@ import { buildReminderIcs } from '../logic/ics';
 import { WEEK_ORDER, WEEKDAYS_SHORT } from '../logic/dates';
 import { Chips, Icon, Sheet, Stepper, TopBar, useToast } from '../components/ui';
 import { canVibrate } from '../device';
+import { DEFAULT_VOICE, VOICES, voiceOf, voiceUrl } from '../logic/voices';
+import { downloadVoice } from '../audio/voiceCache';
 import type { Settings } from '../types';
 
 export function ProfileScreen() {
@@ -18,9 +20,22 @@ export function ProfileScreen() {
   const [shoeName, setShoeName] = useState('');
   const [shoeKm, setShoeKm] = useState(0);
   const restoreInput = useRef<HTMLInputElement>(null);
+  const [voiceDl, setVoiceDl] = useState<{ id: string; progress: number; error?: string } | null>(null);
   if (!profile || !settings || !shoes) return null;
 
   const setS = (patch: Partial<Settings>) => db.settings.put({ ...settings, ...patch });
+  const base = import.meta.env.BASE_URL;
+  const voice = voiceOf(settings.voiceId);
+  const chooseVoice = async (id: string) => {
+    await setS({ voiceId: id });
+    if (id === DEFAULT_VOICE) return setVoiceDl(null); // già salvata con l'app
+    setVoiceDl({ id, progress: 0 });
+    try {
+      await downloadVoice(base, id, (f) => setVoiceDl({ id, progress: f }));
+    } catch {
+      setVoiceDl({ id, progress: 0, error: 'Non sono riuscito a scaricarla: riprova con la connessione. Intanto uso Paola.' });
+    }
+  };
 
   return (
     <div className="stack">
@@ -56,6 +71,38 @@ export function ProfileScreen() {
           onChange={(v) => setS({ audioMode: v })}
         />
         <Toggle label="GPS attivo di default" hint="Solo a schermo acceso." checked={settings.gpsDefault} onChange={(v) => setS({ gpsDefault: v })} />
+      </section>
+
+      <section className="card stack tight">
+        <h3>Voce dell’allenamento audio</h3>
+        {VOICES.map((v) => (
+          <div key={v.id} className="row spread" style={{ minHeight: 44 }}>
+            <label className="row" style={{ gap: 10, flex: 1 }}>
+              <input type="radio" name="voce" checked={voice.id === v.id} onChange={() => void chooseVoice(v.id)} style={{ width: 22, height: 22 }} />
+              <span>
+                {v.name}
+                <span className="tiny muted" style={{ display: 'block' }}>{v.desc}</span>
+              </span>
+            </label>
+            <button className="btn secondary small" aria-label={`Ascolta ${v.name}`} onClick={() => void new Audio(voiceUrl(base, v.id, 'fine')).play()}>
+              <Icon name="sound" /> Ascolta
+            </button>
+          </div>
+        ))}
+        {voiceDl && voiceDl.id === voice.id && (
+          <span className={`tiny ${voiceDl.error ? '' : 'muted'}`}>
+            {voiceDl.error ?? (voiceDl.progress < 1 ? `Salvo la voce sul telefono… ${Math.round(voiceDl.progress * 100)}%` : 'Voce salvata: funziona anche senza rete.')}
+          </span>
+        )}
+        <span className="tiny muted">Vale per l’allenamento audio. Se lo spegni, il telefono usa la sua voce di sistema.</span>
+        <details className="tiny muted">
+          <summary>Crediti delle voci</summary>
+          {VOICES.map((v) => (
+            <p key={v.id} style={{ margin: '4px 0' }}>
+              {v.name}: {v.credit}
+            </p>
+          ))}
+        </details>
       </section>
 
       <section className="card stack tight">
