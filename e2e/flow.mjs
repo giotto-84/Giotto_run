@@ -1,7 +1,7 @@
 // Prova il flusso completo in viewport iPhone (chiaro e scuro) e salva gli screenshot.
 // Uso: npm run build && npx vite preview --port 4173 & node e2e/flow.mjs
 import { createRequire } from 'node:module';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
 const BASE = process.env.APP_URL ?? 'http://localhost:4173/';
@@ -9,6 +9,7 @@ const OUT = process.env.OUT ?? 'screenshots';
 mkdirSync(OUT, { recursive: true });
 const iphone = devices['iPhone 13'];
 const errors = [];
+const expectedVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 async function run(scheme) {
   const browser = await chromium.launch();
@@ -141,7 +142,7 @@ async function run(scheme) {
   await page.getByRole('heading', { name: 'Durante la corsa' }).waitFor();
   await page.getByText('Versione dell’app').waitFor();
   const version = await page.locator('text=Versione dell’app >> xpath=.. >> strong').textContent();
-  if (version !== '0.7.0') errors.push(`[${scheme}] versione mostrata: ${version}`);
+  if (version !== expectedVersion) errors.push(`[${scheme}] versione mostrata: ${version}`);
   await shot('21-profilo');
   await browser.close();
 }

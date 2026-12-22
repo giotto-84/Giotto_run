@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, currentWeek } from '../db/db';
+import { db, currentWeek, getSettings } from '../db/db';
+import { saveBackup } from '../db/backup';
+import { backupDue, snoozeUntil } from '../logic/backupReminder';
 import { ensureCurrentWeek, moveSessionTo, shiftSessionsTo, skipSession, today } from '../db/actions';
 import { addDays, daysBetween, parseIso, WEEKDAYS_LONG, WEEKDAYS_SHORT } from '../logic/dates';
 import { sessionMinutes } from '../logic/generator';
@@ -29,6 +31,7 @@ export function Home() {
   }, []);
   const runs = useLiveQuery(() => db.runs.toArray(), []);
   const shoes = useLiveQuery(() => db.shoes.toArray(), []);
+  const settings = useLiveQuery(() => getSettings(), []);
 
   useEffect(() => {
     ensureCurrentWeek().then((r) => r && setReview(r));
@@ -59,6 +62,7 @@ export function Home() {
   const raceIn = profile.raceDate ? daysBetween(t, profile.raceDate) : undefined;
   const worn = (shoes ?? []).filter((s) => !s.retired && shoeKm(s, runs) >= SHOE_LIMIT_KM);
   const beforeStart = t < week.start;
+  const backup = settings ? backupDue(runs, settings, new Date()) : null;
 
   const recover = async (s: Session) => {
     const r = await moveSessionTo(s.id, t);
@@ -171,6 +175,30 @@ export function Home() {
           <Link className="btn secondary small" to="/progressi#peso">
             Vai ai progressi
           </Link>
+        </div>
+      )}
+
+      {backup && settings && (
+        <div className="card info">
+          <strong>Salva un backup</strong>
+          <p className="small" style={{ margin: '4px 0 8px' }}>
+            {backup.days !== undefined ? `L’ultimo backup è di ${backup.days} giorni fa: ` : 'Non mi risulta nessun backup: '}
+            {backup.unsaved === 1 ? 'c’è 1 corsa non ancora salvata' : `ci sono ${backup.unsaved} corse non ancora salvate`}. I dati sono solo su questo telefono.
+          </p>
+          <div className="row wrap">
+            <button
+              className="btn small"
+              onClick={async () => {
+                const r = await saveBackup();
+                if (r !== 'cancelled') showToast('Backup salvato.');
+              }}
+            >
+              Salva backup
+            </button>
+            <button className="btn secondary small" onClick={() => db.settings.put({ ...settings, backupSnoozedUntil: snoozeUntil(new Date()) })}>
+              Più tardi
+            </button>
+          </div>
         </div>
       )}
 

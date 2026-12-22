@@ -52,6 +52,10 @@ export interface Settings {
   audioMode?: boolean;
   /** Voce dell'allenamento audio (id in src/logic/voices.ts). Se manca vale la voce predefinita. */
   voiceId?: string;
+  /** Quando è stato salvato l'ultimo backup (ISO). */
+  lastBackupAt?: string;
+  /** "Più tardi" sul promemoria del backup: non mostrarlo fino a (ISO). */
+  backupSnoozedUntil?: string;
 }
 
 export type Phase = 'base' | 'sviluppo';
