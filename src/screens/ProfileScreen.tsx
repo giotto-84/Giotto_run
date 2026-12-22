@@ -161,6 +161,10 @@ export function ProfileScreen() {
       <section className="card stack tight">
         <h3>Backup</h3>
         <p className="small muted">I tuoi dati sono solo su questo telefono. Salva ogni tanto un backup (su File, iCloud Drive, Google Drive o via messaggio).</p>
+        <p className="small" style={{ margin: 0 }}>
+          Ultimo backup:{' '}
+          <strong>{settings.lastBackupAt ? new Date(settings.lastBackupAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }) : 'nessuno registrato'}</strong>
+        </p>
         <button
           className="btn block"
           onClick={async () => {

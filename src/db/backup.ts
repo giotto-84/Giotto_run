@@ -1,4 +1,4 @@
-import { db } from './db';
+import { db, getSettings } from './db';
 
 const FORMAT = 'giotto-run-backup';
 const VERSION = 1;
@@ -39,7 +39,7 @@ export function validateBackup(json: unknown): BackupFile {
 
 /** Sostituisce tutti i dati locali con il contenuto del backup. */
 export async function importBackup(json: unknown): Promise<void> {
-  const { data } = validateBackup(json);
+  const { data, exportedAt } = validateBackup(json);
   await db.transaction('rw', TABLES.map((t) => db.table(t)), async () => {
     for (const t of TABLES) {
       await db.table(t).clear();
@@ -47,6 +47,8 @@ export async function importBackup(json: unknown): Promise<void> {
       if (Array.isArray(rows) && rows.length) await db.table(t).bulkPut(rows);
     }
   });
+  // i dati appena ripristinati hanno già un backup: quello usato adesso
+  if (exportedAt) await db.settings.put({ ...(await getSettings()), lastBackupAt: exportedAt, backupSnoozedUntil: undefined });
 }
 
 /** Condivide (sul telefono) o scarica un file. */
@@ -75,5 +77,7 @@ export async function shareOrDownload(name: string, text: string, type: string):
 
 export async function saveBackup() {
   const backup = await exportBackup();
-  return shareOrDownload(backupFileName(), JSON.stringify(backup), 'application/json');
+  const r = await shareOrDownload(backupFileName(), JSON.stringify(backup), 'application/json');
+  if (r !== 'cancelled') await db.settings.put({ ...(await getSettings()), lastBackupAt: backup.exportedAt, backupSnoozedUntil: undefined });
+  return r;
 }

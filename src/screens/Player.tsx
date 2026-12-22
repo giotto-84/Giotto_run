@@ -5,7 +5,8 @@ import { db, getSettings } from '../db/db';
 import { findSession } from '../db/actions';
 import { cuesBetween, cueText, positionAt, speechFor, stepStart, stepVerb } from '../logic/timeline';
 import { formatDuration, formatPace, humanDuration, kmh } from '../logic/paces';
-import { acceptFix, thinTrack, trackDistance, type TrackPoint } from '../logic/geo';
+import { thinTrack, type TrackPoint } from '../logic/geo';
+import { addFix, audioElapsed, clockElapsed, fixDistance, ranSeconds, readSavedAudio, type Clock, type Fix, type SavedAudio } from '../logic/playback';
 import { totalSec } from '../logic/generator';
 import { beep, canVibrate, keepAwake, releaseAwake, safeStorage, speak, unlockAudio, vibrate } from '../device';
 import { Icon } from '../components/ui';
@@ -28,13 +29,6 @@ export const DRAFT_KEY = 'giotto-run-draft';
 
 type Phase = 'pronto' | 'corsa' | 'pausa';
 
-interface Clock {
-  startedAt: number;
-  pausedTotal: number;
-  pauseStart?: number;
-  offset: number; // secondi saltati in avanti
-}
-
 export function Player() {
   const { id = 'libera' } = useParams();
   const nav = useNavigate();
@@ -45,7 +39,9 @@ export function Player() {
   const [phase, setPhase] = useState<Phase>('pronto');
   const [useGps, setUseGps] = useState(false);
   // allenamento audio: traccia unica con voce e bip, suona anche a schermo spento
-  const [audioMode, setAudioMode] = useState(false);
+  const [audioPref, setAudioMode] = useState(false);
+  const audioMode = audioPref && !free; // la corsa libera non ha una traccia
+  const [saved, setSaved] = useState<SavedAudio | null>(null);
   const [audioProgress, setAudioProgress] = useState<number | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
   const audioEl = useRef<HTMLAudioElement | null>(null);
@@ -55,7 +51,15 @@ export function Player() {
   const [, force] = useState(0);
   const clock = useRef<Clock | null>(null);
   const lastElapsed = useRef(0);
-  const points = useRef<TrackPoint[]>([]);
+  const fixes = useRef<Fix[]>([]);
+  /** Il prossimo punto GPS riparte da zero (dopo una pausa). */
+  const freshFix = useRef(true);
+  /** Allenamento ripreso dopo la chiusura dell'app: il GPS ha perso la prima parte. */
+  const gpsPartial = useRef(false);
+  /** Tempo corso al traguardo, quando si tocca "Ho tagliato il traguardo!". */
+  const raceDone = useRef<number | undefined>(undefined);
+  const finished = useRef(false);
+  const savedAtRef = useRef(0);
   const watchId = useRef<number | null>(null);
   const testMark = useRef<number | undefined>(undefined);
 
@@ -70,14 +74,30 @@ export function Player() {
   const session: Session | undefined = found ? found.session : undefined;
   const steps: Step[] = session?.steps ?? [];
   const total = totalSec(steps);
+  const isRace = steps[steps.length - 1]?.kind === 'gara';
+  const audioKey = `giotto-run-audio-${id}`;
 
   const elapsedNow = useCallback((): number => {
-    if (audioEl.current && audioMode) return audioEl.current.currentTime;
+    const a = audioEl.current;
     const c = clock.current;
-    if (!c) return 0;
-    const now = c.pauseStart ?? Date.now();
-    return (now - c.startedAt - c.pausedTotal) / 1000 + c.offset;
-  }, [audioMode]);
+    if (a && audioMode) return audioElapsed({ position: a.currentTime, ended: a.ended }, total, isRace, c, Date.now());
+    return c ? clockElapsed(c, Date.now()) : 0;
+  }, [audioMode, total, isRace]);
+
+  /** Salva a che punto è l'allenamento audio (al massimo ogni 2 secondi), per riprenderlo se l'app viene chiusa. */
+  const persistAudio = (force = false) => {
+    const a = audioEl.current;
+    if (!a || !clock.current || finished.current) return;
+    const now = Date.now();
+    if (!force && now - savedAtRef.current < 2000) return;
+    savedAtRef.current = now;
+    const s: SavedAudio = { clock: clock.current, position: a.currentTime, total, savedAt: now, testMark: testMark.current };
+    safeStorage().set(audioKey, JSON.stringify(s));
+  };
+
+  useEffect(() => {
+    if (audioMode && total) setSaved(readSavedAudio(safeStorage().get(audioKey), total, Date.now()));
+  }, [audioMode, total, audioKey]);
 
   // prepara la traccia appena si sceglie l'allenamento audio
   useEffect(() => {
@@ -92,8 +112,23 @@ export function Player() {
         audioUrl.current = url;
         const a = new Audio(url);
         a.preload = 'auto';
-        a.addEventListener('pause', () => !a.ended && setPhase((p) => (p === 'corsa' ? 'pausa' : p)));
-        a.addEventListener('play', () => setPhase((p) => (p === 'pausa' ? 'corsa' : p)));
+        // valgono anche per i comandi della schermata di blocco e per le interruzioni (es. una telefonata)
+        a.addEventListener('pause', () => {
+          if (a.ended) return;
+          if (clock.current && clock.current.pauseStart === undefined) clock.current.pauseStart = Date.now();
+          persistAudio(true);
+          setPhase((p) => (p === 'corsa' ? 'pausa' : p));
+        });
+        a.addEventListener('play', () => {
+          const c = clock.current;
+          if (c?.pauseStart !== undefined) {
+            c.pausedTotal += Date.now() - c.pauseStart;
+            c.pauseStart = undefined;
+          }
+          freshFix.current = true;
+          setPhase((p) => (p === 'pausa' ? 'corsa' : p));
+        });
+        a.addEventListener('timeupdate', () => persistAudio());
         audioEl.current = a;
         setAudioProgress(1);
       })
@@ -179,6 +214,7 @@ export function Player() {
   );
 
   const persist = () => {
+    if (audioMode) return; // ci pensa persistAudio
     if (clock.current) safeStorage().set(`giotto-run-clock-${id}`, JSON.stringify(clock.current));
   };
 
@@ -191,40 +227,48 @@ export function Player() {
     watchId.current = navigator.geolocation.watchPosition(
       (pos) => {
         setGpsStatus('ok');
-        if (clock.current?.pauseStart) return;
+        if (clock.current?.pauseStart !== undefined) return;
         const p: TrackPoint = [pos.coords.latitude, pos.coords.longitude, pos.timestamp];
-        if (acceptFix(points.current[points.current.length - 1], p, pos.coords.accuracy)) points.current.push(p);
+        if (addFix(fixes.current, p, pos.coords.accuracy, elapsedNow(), freshFix.current)) freshFix.current = false;
       },
       () => setGpsStatus('errore'),
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
   };
 
-  const start = async () => {
+  const start = async (from?: SavedAudio) => {
     if (audioMode && audioEl.current) {
       const a = audioEl.current;
+      // in ripresa il tempo passato dalla chiusura dell'app vale come pausa
+      clock.current = from ? { ...from.clock, pauseStart: from.clock.pauseStart ?? from.savedAt } : { startedAt: Date.now(), pausedTotal: 0, offset: 0 };
+      testMark.current = from?.testMark;
+      gpsPartial.current = !!from;
       try {
+        if (from) a.currentTime = from.position;
         await a.play();
+        // alcuni browser ignorano la posizione impostata prima di partire
+        if (from && Math.abs(a.currentTime - from.position) > 2) a.currentTime = from.position;
       } catch {
-        setAudioError('Il telefono non ha fatto partire l’audio: tocca di nuovo Via!');
+        clock.current = null;
+        setAudioError('Il telefono non ha fatto partire l’audio: riprova.');
         return;
       }
       setupMediaSession(a, session?.title ?? 'Allenamento');
-      lastElapsed.current = 0;
       setPhase('corsa');
       setAwake(await keepAwake());
       if (useGps) startGps();
       return;
     }
     unlockAudio();
-    const saved = safeStorage().get(`giotto-run-clock-${id}`);
+    const raw = safeStorage().get(`giotto-run-clock-${id}`);
     let resumed = false;
-    if (saved) {
-      const c = JSON.parse(saved) as Clock;
+    if (raw) {
+      const c = JSON.parse(raw) as Clock;
       // riprende solo se l'allenamento era iniziato da meno di 3 ore
       if (Date.now() - c.startedAt < 3 * 3600 * 1000 && confirm('Hai un allenamento in corso. Vuoi riprenderlo da dove eri?')) {
         clock.current = { ...c, pauseStart: undefined, pausedTotal: c.pausedTotal + (c.pauseStart ? Date.now() - c.pauseStart : 0) };
         resumed = true;
+        gpsPartial.current = true;
       }
     }
     if (!clock.current) clock.current = { startedAt: Date.now(), pausedTotal: 0, offset: 0 };
@@ -238,7 +282,7 @@ export function Player() {
 
   const pause = () => {
     if (audioMode && audioEl.current) {
-      audioEl.current.pause();
+      audioEl.current.pause(); // il resto lo fa l'evento 'pause'
       setPhase('pausa');
       return;
     }
@@ -259,6 +303,7 @@ export function Player() {
     if (!c?.pauseStart) return;
     c.pausedTotal += Date.now() - c.pauseStart;
     c.pauseStart = undefined;
+    freshFix.current = true;
     lastElapsed.current = elapsedNow();
     setPhase('corsa');
     if (settings?.voice) speak('Si riparte');
@@ -267,9 +312,15 @@ export function Player() {
   /** Salta alla fine dello step corrente. */
   const skip = () => {
     if (audioMode && audioEl.current && !free) {
-      const pos = positionAt(steps, audioEl.current.currentTime);
-      if (steps[pos.index]?.kind === 'test' || steps[pos.index]?.kind === 'gara') testMark.current = pos.stepElapsed;
-      audioEl.current.currentTime = stepStart(steps, pos.index + 1) + 0.01;
+      const now = elapsedNow();
+      const pos = positionAt(steps, now);
+      const kind = steps[pos.index]?.kind;
+      if (kind === 'test') testMark.current = pos.stepElapsed;
+      if (kind === 'gara') raceDone.current = ranSeconds(now, clock.current);
+      const target = stepStart(steps, pos.index + 1) + 0.01;
+      if (clock.current) clock.current.offset += target - now;
+      audioEl.current.currentTime = target;
+      persistAudio(true);
       force((x) => x + 1);
       return;
     }
@@ -277,7 +328,8 @@ export function Player() {
     if (!c || free) return;
     const e = elapsedNow();
     const pos = positionAt(steps, e);
-    if (steps[pos.index]?.kind === 'test' || steps[pos.index]?.kind === 'gara') testMark.current = pos.stepElapsed;
+    if (steps[pos.index]?.kind === 'test') testMark.current = pos.stepElapsed;
+    if (steps[pos.index]?.kind === 'gara') raceDone.current = ranSeconds(e, c);
     c.offset += pos.remaining + 0.01;
     lastElapsed.current = elapsedNow() - 0.02; // fa scattare l'avviso del nuovo step
     force((x) => x + 1);
@@ -286,12 +338,16 @@ export function Player() {
   const finish = async () => {
     const e = elapsedNow();
     const c = clock.current;
-    const realSec = audioMode && audioEl.current ? audioEl.current.currentTime : c ? ((c.pauseStart ?? Date.now()) - c.startedAt - c.pausedTotal) / 1000 : 0;
+    const realSec = raceDone.current ?? ranSeconds(e, c);
+    finished.current = true;
     audioEl.current?.pause();
     if (watchId.current !== null) navigator.geolocation?.clearWatch(watchId.current);
     await releaseAwake();
     safeStorage().remove(`giotto-run-clock-${id}`);
-    const dist = points.current.length > 1 ? trackDistance(points.current) / 1000 : undefined;
+    safeStorage().remove(audioKey);
+    // dopo una ripresa il GPS ha solo una parte della corsa: meglio nessuna distanza che una sbagliata
+    const gpsOk = fixes.current.length > 1 && !gpsPartial.current;
+    const dist = gpsOk ? fixDistance(fixes.current) / 1000 : undefined;
     let testValue: number | undefined;
     const testIdx = steps.findIndex((s) => s.kind === 'test');
     if (testIdx >= 0) {
@@ -299,11 +355,10 @@ export function Player() {
       const ts = stepStart(steps, testIdx);
       const ran = testMark.current ?? Math.min(tStep.sec, Math.max(0, e - ts));
       if (tStep.sec >= 1500) testValue = Math.round(ran / 60); // test continuo: minuti
-      else if (points.current.length > 1) {
-        // Cooper: metri percorsi nei 12 minuti
-        const t0 = (c?.startedAt ?? 0) + ts * 1000;
-        const seg = points.current.filter((p) => p[2] >= t0 && p[2] <= t0 + tStep.sec * 1000);
-        if (seg.length > 1) testValue = Math.round(trackDistance(seg) / 10) * 10;
+      else if (gpsOk && ran >= tStep.sec - 1) {
+        // Cooper: metri percorsi nei 12 minuti (solo se il test è stato completato)
+        const m = Math.round(fixDistance(fixes.current, ts, ts + tStep.sec) / 10) * 10;
+        if (m > 0) testValue = m;
       }
     }
     const draft: RunDraft = {
@@ -311,7 +366,7 @@ export function Player() {
       startedAt: new Date(c?.startedAt ?? Date.now()).toISOString(),
       durationSec: Math.round(realSec),
       distanceKm: dist ? Math.round(dist * 100) / 100 : undefined,
-      track: points.current.length > 1 ? thinTrack(points.current) : undefined,
+      track: gpsOk ? thinTrack(fixes.current.map((f) => f.point)) : undefined,
       testValue,
     };
     try {
@@ -415,13 +470,23 @@ export function Player() {
         <div className="card flat small">
           <strong>Consiglio:</strong> scaldati con gli esercizi di riscaldamento prima di premere Via. {treadmill ? 'Sul tapis roulant imposta la pendenza all’1%.' : ''}
         </div>
+        {saved && (
+          <div className="card info small">
+            <strong>Hai un allenamento in corso:</strong> si è interrotto a {formatDuration(saved.position)}. Puoi riprenderlo da lì.
+          </div>
+        )}
         <div className="controls" style={{ gridTemplateColumns: '1fr' }}>
-          <button className="btn block" style={{ minHeight: 72, fontSize: 30 }} onClick={start} disabled={audioMode && audioProgress !== 1}>
+          {saved && (
+            <button className="btn secondary block" onClick={() => start()} disabled={audioProgress !== 1}>
+              Ricomincia da capo
+            </button>
+          )}
+          <button className="btn block" style={{ minHeight: 72, fontSize: 30 }} onClick={() => start(saved ?? undefined)} disabled={audioMode && audioProgress !== 1}>
             {audioMode && !free && audioProgress !== 1 ? (
               <>Preparo l’audio… {Math.round((audioProgress ?? 0) * 100)}%</>
             ) : (
               <>
-                <Icon name="play" size={28} /> Via!
+                <Icon name="play" size={28} /> {saved ? 'Riprendi' : 'Via!'}
               </>
             )}
           </button>
@@ -435,9 +500,10 @@ export function Player() {
   const step = pos ? steps[pos.index] : undefined;
   const next = pos ? steps[pos.index + 1] : undefined;
   const ended = pos?.done ?? false;
-  const dist = points.current.length > 1 ? trackDistance(points.current) / 1000 : 0;
-  const recent = points.current.filter((p) => p[2] >= Date.now() - 30_000);
-  const livePace = recent.length > 2 ? (recent[recent.length - 1][2] - recent[0][2]) / 1000 / (trackDistance(recent) / 1000) : undefined;
+  const dist = fixDistance(fixes.current) / 1000;
+  const recent = fixes.current.filter((f) => f.at >= e - 30);
+  const recentM = fixDistance(recent.slice(1));
+  const livePace = recent.length > 2 && recentM > 0 ? (recent[recent.length - 1].at - recent[0].at) / (recentM / 1000) : undefined;
   const phaseCls = !step ? 'run' : ['corsa', 'andature'].includes(step.kind) ? 'run' : ['veloce', 'allunghi', 'test', 'gara'].includes(step.kind) ? 'fast' : '';
   const openEnded = step?.kind === 'test' || step?.kind === 'gara';
 
@@ -448,8 +514,8 @@ export function Player() {
           <span>{free ? 'Corsa libera' : ended ? 'Finito' : `Passo ${pos!.index + 1} di ${steps.length}`}</span>
           <span>{phase === 'pausa' ? 'In pausa' : ''}</span>
         </div>
-        <div className="what">{free ? 'Corri' : ended ? 'Completato!' : stepVerb(step!)}</div>
-        <div style={{ fontWeight: 600 }}>{free ? 'Al tuo ritmo' : ended ? 'Ottimo lavoro. Salva la corsa.' : step!.label}</div>
+        <div className="what">{free ? 'Corri' : ended ? (isRace && raceDone.current === undefined ? 'Forza!' : 'Completato!') : stepVerb(step!)}</div>
+        <div style={{ fontWeight: 600 }}>{free ? 'Al tuo ritmo' : ended ? (isRace && raceDone.current === undefined ? 'Tempo stimato raggiunto: il cronometro continua. Salva al traguardo.' : 'Ottimo lavoro. Salva la corsa.') : step!.label}</div>
         {step?.pace && !ended && (
           <div className="small" style={{ fontWeight: 600 }}>
             {formatPace(step.pace[0])}–{formatPace(step.pace[1])} /km{treadmill ? ` · ${kmh(step.pace[1])}–${kmh(step.pace[0])} km/h` : ''}
